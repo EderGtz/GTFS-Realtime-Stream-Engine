@@ -19,9 +19,10 @@ In this file there were two relevant design decisions:
    (up to 72h per docker-compose.yml's KAFKA_LOG_RETENTION_HOURS) as if it were new,
    which would cause a large processing lag spike and potentially, re-emitting "new"
    bunching events for long-past history, before even catching up to real time.
-   "latest" means a restart picks up from the current tail, but some messages published
-   during the restart window are missed, which is being accepted as a documented gap for
-   this MVP rather than something solved.
+   This setting only applies when the consumer group has no valid committed offset
+   (the first run, or after the topic is recreated): the consumer then starts at the
+   current tail and earlier messages are skipped, which is accepted as a documented gap
+   for this MVP. A normal restart resumes from the last committed offset regardless.
 
 Graceful shutdown: AnalyticsConsumer.run()'s own loop only catches
 KeyboardInterrupt (SIGINT, e.g. Ctrl+C), but container orchestrators (Docker in this case),
@@ -160,6 +161,12 @@ def main() -> None:
             persist_window_result["bunching_written"],
             persist_window_result["deviations_written"],
         )
+
+        # A retried window already went through everything below on its first
+        # attempt (the Mongo write is the only part that failed). Repeating it
+        # would double-count the hour in PostgreSQL and the alert counters.
+        if result.is_retry:
+            return persist_window_result
 
         # evaluate the data-level alerts (  matched ratio + weekly
         # deviation volume) and refresh the pipeline_status document behind

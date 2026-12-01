@@ -123,6 +123,13 @@ GTFS_REFRESH_INTERVAL_SECONDS = 24 * 60 * 60  # matches the "recurring interval"
 # to single vehicles on misaligned schedules.
 MAX_DEVIATION_SECONDS = 30 * 60  # 30 minutes
 
+# Upper bound on computed-but-not-yet-persisted windows kept in memory while
+# MongoDB is unavailable (see AnalyticsConsumer._pending_results). 360 windows
+# of 60 s = 6 hours of outage. Past that the oldest window is dropped with an
+# error log; offsets are still uncommitted at that point, so a restart replays
+# it from Kafka (72 h retention).
+MAX_PENDING_WINDOWS = 360
+
 
 class PingWindowBuffer:
     """
@@ -314,6 +321,11 @@ class WindowResult:
     # a WindowResult without it (older tests, synthetic results).
     matching: MatchingStats | None = None
     pipeline: PipelineStats | None = None
+    # True when this exact result was already handed to on_window_result once
+    # and the persist failed. The sink must then repeat only the idempotent
+    # write, not side effects that already ran on the first attempt (hourly
+    # accumulation, alert evaluation) -- see main.py's on_window_result.
+    is_retry: bool = False
 
 
 class AnalyticsConsumer:
@@ -359,6 +371,14 @@ class AnalyticsConsumer:
         # which it continues polling Kafka (maintaining the consumer group)
         # but skips the persist attempt. The delay increases exponentially
         # up to retry_max_seconds, with jitter to avoid thundering herd.
+        #
+        # Windows that failed to persist, or that were computed while in
+        # backoff, wait in _pending_results (oldest first) and are written
+        # before anything newer once the backoff expires. Offsets are only
+        # committed when this list is empty: commit() commits the consumer's
+        # current position, so committing with results still pending would
+        # skip them for good.
+        self._pending_results: list[WindowResult] = []
         self._retry_base_seconds = retry_base_seconds
         self._retry_max_seconds = retry_max_seconds
         self._retry_jitter_seconds = retry_jitter_seconds
@@ -398,6 +418,34 @@ class AnalyticsConsumer:
             )
         self._consecutive_failures = 0
         self._backoff_until = 0.0
+
+    def _queue_pending(self, result: WindowResult) -> None:
+        """Keep a computed window for a later persist attempt (bounded)."""
+        if len(self._pending_results) >= MAX_PENDING_WINDOWS:
+            dropped = self._pending_results.pop(0)
+            logger.error(
+                "Pending-window queue is full (%d). Dropping the oldest window "
+                "(%d record(s)); a restart replays it from the last committed "
+                "offset.",
+                MAX_PENDING_WINDOWS,
+                dropped.total_records,
+            )
+        self._pending_results.append(result)
+
+    def _drain_pending(self) -> bool:
+        """Persist queued windows oldest first. Returns True when none remain.
+
+        Stops at the first failure so order is preserved; the failed entry is
+        marked is_retry because the sink has now seen it.
+        """
+        while self._pending_results:
+            pending = self._pending_results[0]
+            persist_result = self.on_window_result(pending)
+            if not (persist_result and persist_result.get("success")):
+                self._pending_results[0] = replace(pending, is_retry=True)
+                return False
+            self._pending_results.pop(0)
+        return True
 
     def kafka_lag_messages(self) -> int | None:
         """
@@ -521,6 +569,16 @@ class AnalyticsConsumer:
     def _process_window(
         self, pings: pd.DataFrame
     ) -> PersistWindowResult | dict[str, bool] | None:
+        """Compute one window and hand it to the sink. Returns the sink's
+        persist result, or None for an empty window (sink never called)."""
+        result = self._compute_window(pings)
+        if result is None:
+            return None
+        return self.on_window_result(result)
+
+    def _compute_window(self, pings: pd.DataFrame) -> WindowResult | None:
+        """Compute both metrics for one window. No persistence happens here,
+        so run() can keep the result and retry the write later."""
 
         if pings.empty:
             return None
@@ -627,19 +685,17 @@ class AnalyticsConsumer:
             )
             new_deviations = []
 
-        result = self.on_window_result(
-            WindowResult(
-                bunching_actions=bunching_actions,
-                new_deviations=new_deviations,
-                total_records=total_records,
-                matching=matching,
-                pipeline=PipelineStats(
-                    last_message_at=last_message_at,
-                    consumer_lag_messages=self.kafka_lag_messages(),
-                    last_static_reload_at=self.static_data.loaded_at,
-                    static_bundle_version=self.static_data.version,
-                ),
-            )
+        result = WindowResult(
+            bunching_actions=bunching_actions,
+            new_deviations=new_deviations,
+            total_records=total_records,
+            matching=matching,
+            pipeline=PipelineStats(
+                last_message_at=last_message_at,
+                consumer_lag_messages=self.kafka_lag_messages(),
+                last_static_reload_at=self.static_data.loaded_at,
+                static_bundle_version=self.static_data.version,
+            ),
         )
 
         # Explicit DataFrame cleanup. CPython's refcount GC handles most
@@ -685,24 +741,43 @@ class AnalyticsConsumer:
 
                 if time.time() - last_window_flush >= self.window_seconds:
                     window_pings = self.buffer.flush()
+                    result = self._compute_window(window_pings)
+                    del window_pings
+                    last_window_flush = time.time()
 
                     if self._in_backoff():
-                        logger.debug("In backoff, skipping persist attempt.")
-                        del window_pings
-                        last_window_flush = time.time()
+                        # No persist attempt, but the window is kept: dropping
+                        # it here and committing later would lose it for good.
+                        logger.debug("In backoff, queueing window for later.")
+                        if result is not None:
+                            self._queue_pending(result)
                         continue
 
-                    persist_result = self._process_window(window_pings)
-                    del window_pings
+                    # Older windows first, so writes land in order.
+                    had_pending = bool(self._pending_results)
+                    if not self._drain_pending():
+                        if result is not None:
+                            self._queue_pending(result)
+                        self._enter_backoff()
+                        continue
+
+                    if result is None:
+                        if had_pending:
+                            self.consumer.commit(asynchronous=False)
+                            self._reset_backoff()
+                        continue
+
+                    persist_result = self.on_window_result(result)
 
                     if persist_result is not None:
                         if persist_result.get("success"):
+                            # Nothing pending and this window is durable:
+                            # everything up to the current position is safe.
                             self.consumer.commit(asynchronous=False)
                             self._reset_backoff()
                         else:
+                            self._queue_pending(replace(result, is_retry=True))
                             self._enter_backoff()
-
-                    last_window_flush = time.time()
 
         finally:
             self.consumer.close()

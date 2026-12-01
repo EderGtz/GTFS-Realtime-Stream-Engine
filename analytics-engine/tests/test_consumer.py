@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from consumer import (
+    MAX_PENDING_WINDOWS,
     AnalyticsConsumer,
     PingWindowBuffer,
     WindowResult,
@@ -1179,22 +1180,23 @@ class TestPersistBackoff:
     def test_run_resets_backoff_on_recovery(
         self, MockKafka, mock_arr, mock_detect, mock_pairs, MockGtfs
     ):
-        """After a failure followed by success, backoff should reset."""
+        """After a failure followed by success, backoff should reset, and the
+        failed window is retried (flagged is_retry) before the new one."""
         mock_kafka = MockKafka.return_value
 
         fail_result = {"success": False, "bunching_written": 0, "deviations_written": 0}
         ok_result = {"success": True, "bunching_written": 0, "deviations_written": 0}
 
         mock_kafka.poll.side_effect = [
-            self._make_kafka_message(),  # window 1: fail -> enter backoff
-            self._make_kafka_message(),  # window 2: backoff expired -> succeed -> reset
+            self._make_kafka_message(),  # window 1: fail -> queued, enter backoff
+            self._make_kafka_message(),  # window 2: backoff expired -> retry 1, then 2
             KeyboardInterrupt,
         ]
         mock_pairs.return_value = pd.DataFrame()
         mock_detect.return_value = []
         mock_arr.return_value = []
 
-        sink = MagicMock(side_effect=[fail_result, ok_result])
+        sink = MagicMock(side_effect=[fail_result, ok_result, ok_result])
         consumer = AnalyticsConsumer(
             kafka_config={"group.id": "test"},
             topic="test",
@@ -1207,9 +1209,128 @@ class TestPersistBackoff:
         with pytest.raises(KeyboardInterrupt):
             consumer.run()
 
-        assert sink.call_count == 2
+        # call 1: window 1 fails. call 2: window 1 retried. call 3: window 2.
+        assert sink.call_count == 3
+        first, retried, second = (call.args[0] for call in sink.call_args_list)
+        assert first.is_retry is False
+        assert retried.is_retry is True
+        assert retried.total_records == first.total_records
+        assert second.is_retry is False
         mock_kafka.commit.assert_called_once_with(asynchronous=False)
         assert consumer._consecutive_failures == 0
+        assert consumer._pending_results == []
+
+    @patch("consumer.GtfsStaticData")
+    @patch("consumer.find_close_pairs")
+    @patch("consumer.detect_bunching_events")
+    @patch("consumer.compute_arrival_deviations")
+    @patch("consumer.Consumer")
+    def test_window_computed_during_backoff_is_persisted_after_recovery(
+        self, MockKafka, mock_arr, mock_detect, mock_pairs, MockGtfs
+    ):
+        """Regression: a window that arrives while in backoff used to be
+        discarded, and the next successful commit moved the offset past it.
+        It must be kept and written, in order, once the backoff expires."""
+        mock_kafka = MockKafka.return_value
+
+        fail_result = {"success": False, "bunching_written": 0, "deviations_written": 0}
+        ok_result = {"success": True, "bunching_written": 0, "deviations_written": 0}
+
+        mock_pairs.return_value = pd.DataFrame()
+        mock_detect.return_value = []
+        mock_arr.return_value = []
+
+        sink = MagicMock(side_effect=[fail_result, ok_result, ok_result, ok_result])
+        consumer = AnalyticsConsumer(
+            kafka_config={"group.id": "test"},
+            topic="test",
+            on_window_result=sink,
+            window_seconds=0,
+            retry_base_seconds=10.0,  # window 2 is definitely inside the backoff
+            retry_jitter_seconds=0.0,
+        )
+
+        polls = iter(["w1", "w2", "w3", "stop"])
+
+        def poll(timeout=None):
+            step = next(polls)
+            if step == "stop":
+                raise KeyboardInterrupt
+            if step == "w3":
+                # MongoDB is back: let the backoff expire before window 3.
+                consumer._backoff_until = 0.0
+            return self._make_kafka_message()
+
+        mock_kafka.poll.side_effect = poll
+
+        with pytest.raises(KeyboardInterrupt):
+            consumer.run()
+
+        # w1 fails (call 1) -> queued. w2 arrives in backoff -> queued, sink not
+        # called, no commit. w3: retry w1 (call 2), write w2 (call 3), then w3
+        # itself (call 4), and only then one commit.
+        assert sink.call_count == 4
+        flags = [call.args[0].is_retry for call in sink.call_args_list]
+        assert flags == [False, True, False, False]
+        mock_kafka.commit.assert_called_once_with(asynchronous=False)
+        assert consumer._pending_results == []
+
+    @patch("consumer.GtfsStaticData")
+    @patch("consumer.find_close_pairs")
+    @patch("consumer.detect_bunching_events")
+    @patch("consumer.compute_arrival_deviations")
+    @patch("consumer.Consumer")
+    def test_no_commit_while_older_windows_are_still_pending(
+        self, MockKafka, mock_arr, mock_detect, mock_pairs, MockGtfs
+    ):
+        """If the retry of an older window fails again, nothing is committed
+        and the newer window joins the queue behind it."""
+        mock_kafka = MockKafka.return_value
+        fail_result = {"success": False, "bunching_written": 0, "deviations_written": 0}
+
+        mock_kafka.poll.side_effect = [
+            self._make_kafka_message(),  # window 1: fail
+            self._make_kafka_message(),  # window 2: retry of 1 fails again
+            KeyboardInterrupt,
+        ]
+        mock_pairs.return_value = pd.DataFrame()
+        mock_detect.return_value = []
+        mock_arr.return_value = []
+
+        sink = MagicMock(return_value=fail_result)
+        consumer = AnalyticsConsumer(
+            kafka_config={"group.id": "test"},
+            topic="test",
+            on_window_result=sink,
+            window_seconds=0,
+            retry_base_seconds=0.0,
+            retry_jitter_seconds=0.0,
+        )
+
+        with pytest.raises(KeyboardInterrupt):
+            consumer.run()
+
+        # Window 2 is never handed to the sink: window 1 blocks the queue.
+        assert sink.call_count == 2
+        mock_kafka.commit.assert_not_called()
+        assert [r.is_retry for r in consumer._pending_results] == [True, False]
+        assert consumer._consecutive_failures == 2
+
+    @patch("consumer.GtfsStaticData")
+    @patch("consumer.Consumer")
+    def test_pending_queue_is_bounded(self, MockKafka, MockGtfs):
+        """A long outage must not grow memory without limit: past
+        MAX_PENDING_WINDOWS the oldest window is dropped."""
+        consumer = AnalyticsConsumer(kafka_config={"group.id": "test"}, topic="test")
+
+        for i in range(MAX_PENDING_WINDOWS + 2):
+            consumer._queue_pending(
+                WindowResult(bunching_actions=[], new_deviations=[], total_records=i)
+            )
+
+        assert len(consumer._pending_results) == MAX_PENDING_WINDOWS
+        assert consumer._pending_results[0].total_records == 2
+        assert consumer._pending_results[-1].total_records == MAX_PENDING_WINDOWS + 1
 
 
 class TestWindowObservability:
