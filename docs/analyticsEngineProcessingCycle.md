@@ -58,7 +58,7 @@ sequenceDiagram
             C->>K: consumer.commit(asynchronous=False)
             Note over C: Reset exponential backoff state
         else Persist Failed (Database Outage)
-            C->>C: _enter_backoff() [Skip commit, retry next cycle]
+            C->>C: Queue the window result, _enter_backoff() [Skip commit, retry after backoff]
         end
 
         Note over C: Reset last_window_flush timer
@@ -150,11 +150,15 @@ The consumer only commits the Kafka offset after a successful persist. This is t
 
 If the persist fails:
 1. The offset is **not** committed — Kafka will redeliver the messages on restart.
-2. The consumer enters **exponential backoff**: it continues polling Kafka (maintaining consumer-group membership) but skips persist attempts for an increasing delay.
-3. Backoff starts at `MONGO_RETRY_BASE_SECONDS` (1s) and doubles each failure, capped at `MONGO_RETRY_MAX_SECONDS` (60s), with random jitter to avoid thundering herd.
-4. When a persist succeeds, the backoff resets and normal operation resumes.
+2. The window's computed result is kept in an in-memory queue (`_pending_results`) so it can be written later without a restart.
+3. The consumer enters **exponential backoff**: it continues polling Kafka (maintaining consumer-group membership) but makes no persist attempts for an increasing delay. Windows that close during the backoff are still computed and join the queue.
+4. Backoff starts at `MONGO_RETRY_BASE_SECONDS` (1s) and doubles each failure, capped at `MONGO_RETRY_MAX_SECONDS` (60s), with random jitter to avoid thundering herd.
+5. When the backoff expires, the queue is written oldest first, before the current window. If a queued write fails again, the consumer goes back into backoff and nothing is committed.
+6. Once the queue is empty and the current window is persisted, the offset is committed and the backoff resets.
 
-During backoff, the overlap buffer retains only the last `OVERLAP_SECONDS` of pings, so intermediate data from the deepest backoff period may be replayed from Kafka on restart rather than processed inline.
+The commit waits for an empty queue because `consumer.commit()` commits the consumer's current position: committing while older windows are still unwritten would skip them permanently. A window that already reached the sink once is retried with `is_retry=True`. The sink then repeats only the idempotent MongoDB write; the hourly PostgreSQL accumulation and the alert counters already ran on the first attempt and are not repeated.
+
+The queue is bounded at `MAX_PENDING_WINDOWS` (360 windows, about 6 hours). Past that, the oldest window is dropped from memory with an error log; since its offset was never committed, a restart replays it from Kafka.
 
 ## GTFS-Static Refresh
 

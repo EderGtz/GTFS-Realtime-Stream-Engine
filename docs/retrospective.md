@@ -15,7 +15,9 @@ full run (94.2M+ preserved verbatim in the archive; the ≈ covers the weeks
 before the archive tier existed, since the Kafka topic itself was rebuilt
 once mid-run).
 
-The project closed with every incident fixed and every open item resolved.
+The project closed with every incident fixed and every operational item
+resolved; one design gap stays deferred (the `route_hourly_stats` primary key
+has no `agency_id`, which only matters for multi-agency use).
 These are the things worth remembering.
 
 ## What I learned

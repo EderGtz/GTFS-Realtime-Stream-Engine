@@ -14,14 +14,16 @@
 >   dead-man's-switch heartbeat plus data-level alerting, and a two-tier
 >   archive (NDJSON.gz → verified zstd Parquet, with retention) that preserves
 >   94M+ pings verbatim.
-> - **Closed every open item at shutdown** — route-ID lookup, search UX,
->   Parquet retention, swallowed prod logs. See [`docs/incidents/`](docs/incidents/README.md)
+> - **Closed every operational item at shutdown** — route-ID lookup, search UX,
+>   Parquet retention, swallowed prod logs. One design gap is deliberately
+>   left deferred: the `route_hourly_stats` primary key has no `agency_id`,
+>   which only matters for multi-agency use. See [`docs/incidents/`](docs/incidents/README.md)
 >   for the full history and [`docs/retrospective.md`](docs/retrospective.md)
 >   for the write-up.
 >
 > The demo stays reachable at http://157.90.113.98:3000/map while the server runs.
 
-An event-driven pipeline that ingests, processes, and analyzes public transit telemetry. Deployed and running live at `http://157.90.113.98:3000/map`. The GitHub repository is named `Public-Transport-Telemetry`; this README consistently calls the project itself the *GTFS Realtime Stream Engine*.
+An event-driven pipeline that ingests, processes, and analyzes public transit telemetry. Deployed and running live at `http://157.90.113.98:3000/map`.
 
 ## Why This Project Exists
 
@@ -188,8 +190,8 @@ Full runbook: [`docs/phase6-deployment-guide.md`](docs/phase6-deployment-guide.m
 
 These are deliberate, documented tradeoffs. Detailed explanations are in [`docs/phases.md`](docs/phases.md) and [`docs/guarantees.md`](docs/guarantees.md).
 
-- **Sustained MongoDB outage triggers exponential backoff.** Consumer applies backoff with jitter; Kafka polling continues. Recovery is automatic.
-- **Messages published during a consumer restart are missed.** `auto.offset.reset = "latest"` — accepted as a documented gap for this MVP.
+- **Sustained MongoDB outage triggers exponential backoff.** Consumer applies backoff with jitter; Kafka polling continues. Windows computed during the outage are kept in memory and written in order when MongoDB returns, and offsets are not committed until then. The queue is bounded at 360 windows (about 6 hours); past that the oldest window is dropped from memory and is only recovered by a restart, which replays from the last committed offset.
+- **A consumer group with no committed offset starts at the tail.** `auto.offset.reset = "latest"` applies only when the group has no valid committed offset: the first run, or after the topic is recreated. Messages published before the consumer joins are skipped in that case — accepted as a documented gap for this MVP. A normal restart is not affected: offsets are committed manually after each successful write, so the consumer resumes from its last commit and Kafka redelivers the rest ([`docs/guarantees.md`](docs/guarantees.md), Section 1).
 - **Overlap boundary assumption.** `OVERLAP_SECONDS >= MIN_CONSECUTIVE_OBSERVATIONS * POLL_INTERVAL_SECONDS` — satisfied exactly, with no margin.
 - **Poll-interval bucket jitter can split continuous bunching events.** Real MBTA cadence has ~16s median jitter against the nominal 15s interval.
 - **Departure deviations are disabled.** The last-STOPPED_AT heuristic was never validated against real data. Disabled pending empirical validation.
@@ -301,7 +303,7 @@ curl http://localhost:3000/v1/status/live
 ## Repository Structure
 
 ```
-Public-Transport-Telemetry/
+GTFS-Realtime-Stream-Engine/
 ├── docker-compose.yml            # All eight containers: Kafka, MongoDB, PostgreSQL + five app services
 ├── README.md
 ├── LICENSE                       # MIT
@@ -343,6 +345,7 @@ Public-Transport-Telemetry/
 │   └── tests/                      # unit + integration (testcontainers)
 │
 ├── archive-consumer/               # Roadmap #3 — Go (docs/archive-consumer.md)
+│   ├── .env.example              # Required env vars (copy to .env)
 │   ├── Dockerfile                # Multi-stage: static binary, non-root
 │   ├── main.go                   # Entry point + graceful shutdown
 │   ├── archive.go                # Consume loop: batch → write → fsync → commit

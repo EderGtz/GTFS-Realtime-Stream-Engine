@@ -10,6 +10,10 @@ The system favors reliable processing over exact processing. Kafka's `enable.aut
 
 If the consumer crashes during processing, or if MongoDB is temporarily unavailable, the offset is not committed. Upon restart, Kafka will redeliver the uncommitted messages. Therefore, the same logical input may be processed multiple times. Exactly-once end-to-end processing is not guaranteed.
 
+A failed write is also retried without a restart. The window's computed result stays in an in-memory queue, windows that arrive during the backoff are computed and queued behind it, and once the backoff expires the queue is written oldest first. The offset is committed only when the queue is empty, because a commit covers everything consumed so far.
+
+`auto.offset.reset` is set to `latest`, but it only applies when the consumer group has no valid committed offset (the first run, or after the topic is recreated). In that case the consumer starts at the tail and earlier messages are skipped. Every other restart resumes from the last committed offset.
+
 ## 2. Metric Persistence
 
 **Guarantee: Idempotent persistence with respect to defined natural keys**
@@ -39,15 +43,15 @@ For an ongoing incident, the system updates the existing document in place (upda
 
 ## 5. Ordering
 
-**Guarantee: Partition-scoped ordering (Pending Ingestion Phase)**
+**Guarantee: Partition-scoped ordering, per vehicle**
 
-The analytics engine does not enforce global ordering across the entire pipeline. Kafka ordering is partition-scoped. The system's ability to process vehicle observations in correct chronological sequence relies on the upstream Ingestion Service (Phase 1 & 2) assigning the `vehicle_id` as the Kafka message key.
+The analytics engine does not enforce global ordering across the entire pipeline. Kafka ordering is partition-scoped. The Ingestion Service publishes every message with `vehicle_id` as the Kafka message key (`ingestion-service/src/ingestion/producer.ts`), so all observations of one vehicle land on the same partition of `raw.vehicle-positions` (4 partitions) and are delivered in the order they were published. There is no ordering guarantee between different vehicles.
 
 ## 6. Data Loss
 
 **Guarantee: No unconditional zero-data-loss guarantee**
 
-While the at-least-once architecture and idempotent persistence strongly protect against data loss during downstream transient failures, the system is an MVP and does not provide an absolute zero-data-loss guarantee. Data may still be lost if Kafka evicts a message before processing (retention limits), or if the upstream Ingestion Service fails to publish to the broker.
+While the at-least-once architecture and idempotent persistence strongly protect against data loss during downstream transient failures, the system is an MVP and does not provide an absolute zero-data-loss guarantee. Data may still be lost if Kafka evicts a message before processing (retention limits), or if the upstream Ingestion Service fails to publish to the broker. During a MongoDB outage longer than the in-memory retry queue holds (360 windows, about 6 hours), the oldest computed windows are dropped from memory; because their offsets were never committed, a restart recomputes them from Kafka as long as they are still within the 72h retention.
 
 ---
 
