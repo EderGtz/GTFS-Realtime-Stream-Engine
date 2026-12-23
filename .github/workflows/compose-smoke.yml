@@ -23,6 +23,9 @@ jobs:
     - name: Checkout repository
       uses: actions/checkout@v4
 
+    - name: Test the deploy script (stub Docker)
+      run: bash deploy/test-deploy.sh
+
     - name: Validate Docker Compose
       run: docker compose config -q
 
