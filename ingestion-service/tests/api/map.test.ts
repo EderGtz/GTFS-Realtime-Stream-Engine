@@ -14,6 +14,7 @@ vi.mock('../../src/utils/logger.js', () => ({
     logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), fatal: vi.fn() },
 }));
 
+import { severityOf } from '../../frontend/lib/severity.js';
 import { createApp } from '../../src/api/server.js';
 
 // --- Helpers -----------------------------------------------------------
@@ -68,6 +69,24 @@ describe('GET /map', () => {
         expect(csp).not.toContain('unpkg');
         expect(csp).toContain("script-src 'self'");
         expect(csp).not.toMatch(/script-src[^;]*https?:/);
+    });
+
+    test('CSP allows no inline code and only the tile server for images', async () => {
+        const res = await request(createApp()).get('/map');
+        const csp = res.headers['content-security-policy'];
+        expect(csp).not.toContain('unsafe-inline');
+        expect(csp).toContain("img-src 'self' data: https://tile.openstreetmap.org;");
+    });
+
+    test.each([
+        ['/favicon.svg', /svg/],
+        ['/fonts/barlow-400.woff2', /woff2/],
+        ['/fonts/barlow-500.woff2', /woff2/],
+        ['/fonts/barlow-600.woff2', /woff2/],
+    ])('serves %s from this origin', async (path, contentType) => {
+        const res = await request(createApp()).get(path);
+        expect(res.status).toBe(200);
+        expect(res.headers['content-type']).toMatch(contentType);
     });
 
     test('serves map.html via /map.html path', async () => {
@@ -168,7 +187,7 @@ describe('Frontend shape fixture: map.js can consume /v1/status/live', () => {
             vehicle_id: 'bus-303',
             trip_id: 'trip-Green-3',
             kind: 'departure' as const,
-            deviation_seconds: -180,        // early
+            deviation_seconds: -240,        // early (4 min)
             scheduled_at: recentDate(90),
             actual_at: recentDate(45),
             location: { type: 'Point', coordinates: [-71.0780, 42.3490] },
@@ -291,23 +310,9 @@ describe('Frontend shape fixture: map.js can consume /v1/status/live', () => {
         }
     });
 
-    test('deviation color thresholds match what map.js expects', async () => {
-        /**
-         * map.js uses these exact thresholds to pick marker colors.
-         * If the API starts returning deviation_seconds in a different
-         * unit (e.g. minutes instead of seconds), the colors would be
-         * wrong.  This test locks the contract.
-         */
+    test('deviation_seconds is in seconds, so severities fall where the map expects', async () => {
         const res = await request(fixtureApp()).get('/v1/status/live');
-
-        for (const d of res.body.delays) {
-            const s = d.deviation_seconds;
-            // These are the thresholds from deviationColor() in map.js
-            if (s < -120)       expect(d.deviation_seconds).toBeLessThan(-120);
-            else if (s <= 120)  expect(d.deviation_seconds).toBeLessThanOrEqual(120);
-            else if (s <= 300)  expect(d.deviation_seconds).toBeLessThanOrEqual(300);
-            else if (s <= 600)  expect(d.deviation_seconds).toBeLessThanOrEqual(600);
-            else                expect(d.deviation_seconds).toBeGreaterThan(600);
-        }
+        const severities = res.body.delays.map((d: { deviation_seconds: number }) => severityOf(d.deviation_seconds));
+        expect(severities).toEqual(['on-time', 'slight', 'early']);
     });
 });

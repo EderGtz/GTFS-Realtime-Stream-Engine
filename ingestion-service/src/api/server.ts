@@ -33,16 +33,19 @@ export function createApp(collections?: ApiCollections, pgPool?: pg.Pool): expre
 
     app.use(helmet({
         hsts: false,
+        // Browsers ignore both headers over plain HTTP and log an error for
+        // each. FUTURE FIX: enable them together with hsts once TLS exists.
+        crossOriginOpenerPolicy: false,
+        originAgentCluster: false,
         contentSecurityPolicy: {
             directives: {
                 defaultSrc: ["'self'"],
                 scriptSrc: ["'self'"],
-                styleSrc: ["'self'", "'unsafe-inline'"],
+                styleSrc: ["'self'"],
                 imgSrc: [
                     "'self'",
                     "data:",
-                    "tile.openstreetmap.org",
-                    "*.tile.openstreetmap.org"
+                    "https://tile.openstreetmap.org",
                 ],
                 connectSrc: ["'self'"],
                 upgradeInsecureRequests: null,
