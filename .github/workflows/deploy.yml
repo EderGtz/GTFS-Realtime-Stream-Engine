@@ -1,0 +1,144 @@
+name: "CD: Deploy to production"
+
+# workflow_run fires once per workflow, so seven times per push. The gate lets
+# the deploy start only when all seven have passed for the same commit.
+on:
+  workflow_run:
+    workflows:
+      - "CI: Code Quality & Tests for analytics engine"
+      - "CI: Code Quality & Tests for archive compactor"
+      - "CI: Compose Smoke"
+      - "CI: Go Tests for archive consumer"
+      - "CI: Kafka Integration"
+      - "CI: Python Integration Tests"
+      - "CI: Unit Tests for ingestion service"
+    types: [ completed ]
+    branches: [ main ]
+
+permissions: {}
+
+jobs:
+  gate:
+    name: All CI workflows passed
+    # workflow_run also fires for pull requests, including those from forks
+    # whose branch is called main.
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+
+    steps:
+    - name: Check the latest run of every workflow
+      id: check
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPOSITORY: ${{ github.repository }}
+        HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        # Keep in step with the trigger above. A renamed or deleted workflow
+        # fails the gate instead of being skipped.
+        WORKFLOW_FILES: >-
+          analytics-tests.yml
+          archive-compactor-tests.yml
+          compose-smoke.yml
+          go-tests.yml
+          integration-tests.yml
+          python-integration-tests.yml
+          unit-tests.yml
+        RECHECK_DELAY_SECONDS: 15
+      run: |
+        set -euo pipefail
+
+        # Prints "status conclusion" of the newest push run, or "missing".
+        latest_run() {
+          gh api --method GET "repos/$REPOSITORY/actions/workflows/$1/runs" \
+            -f head_sha="$HEAD_SHA" -f branch=main -f event=push -f per_page=100 \
+            --jq '.workflow_runs | max_by(.run_number)
+              | if . == null then "missing" else "\(.status) \(.conclusion)" end'
+        }
+
+        # Returns 0 when all passed and 1 when some have not.
+        all_passed() {
+          local file state passed=0
+          for file in $WORKFLOW_FILES; do
+            state=$(latest_run "$file") || { echo "::error::Could not read the runs of $file"; exit 1; }
+            echo "$file: $state"
+            case "$state" in
+              "completed success") ;;
+              missing) echo "::error::$file has no push run for $HEAD_SHA"; exit 1 ;;
+              *) passed=1 ;;
+            esac
+          done
+          return "$passed"
+        }
+
+        # The second look covers two workflows that end at the same moment,
+        # each seeing the other as still running.
+        ready=false
+        if all_passed; then
+          ready=true
+        else
+          sleep "$RECHECK_DELAY_SECONDS"
+          if all_passed; then ready=true; fi
+        fi
+        echo "ready=$ready" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: Deploy over SSH
+    needs: gate
+    if: needs.gate.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment: production
+    permissions: {}
+    # FUTURE FIX: GitHub keeps only one waiting run per group, the last to
+    # arrive. If an older commit finishes its CI after a newer one while a
+    # deploy is running, the newer run is cancelled and has to be re-run by hand.
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+    env:
+      DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+
+    steps:
+    - name: Write the SSH key and the pinned host key
+      env:
+        DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+      run: |
+        : "${DEPLOY_HOST:?variable is not set}" "${DEPLOY_SSH_KEY:?secret is not set}" "${DEPLOY_KNOWN_HOSTS:?secret is not set}"
+        umask 077
+        printf '%s\n' "$DEPLOY_SSH_KEY" > "$RUNNER_TEMP/deploy_key"
+        printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$RUNNER_TEMP/deploy_known_hosts"
+
+    - name: Deploy the commit
+      env:
+        HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      run: |
+        # The key can only run gtfs-deploy on the server, which reads the SHA
+        # and exits with 1 (failed, rolled back), 2 (refused) or 3
+        # (infrastructure changed, to be applied by hand).
+        ssh -T -i "$RUNNER_TEMP/deploy_key" \
+          -o BatchMode=yes \
+          -o IdentitiesOnly=yes \
+          -o StrictHostKeyChecking=yes \
+          -o UserKnownHostsFile="$RUNNER_TEMP/deploy_known_hosts" \
+          -o ConnectTimeout=20 \
+          -o ServerAliveInterval=30 \
+          -o ServerAliveCountMax=10 \
+          "deployer@$DEPLOY_HOST" "$HEAD_SHA"
+
+    - name: Remove the SSH key
+      if: always()
+      run: rm -f "$RUNNER_TEMP/deploy_key" "$RUNNER_TEMP/deploy_known_hosts"
+
+    - name: Public URL responds
+      run: |
+        curl -fsS --retry 5 --retry-all-errors --max-time 15 "http://$DEPLOY_HOST:3000/health" | grep -q '"status":"ok"'
+        curl -fsS --retry 5 --retry-all-errors --max-time 15 -o /dev/null "http://$DEPLOY_HOST:3000/map"
