@@ -16,6 +16,7 @@ import {
     focusPopup,
     getVehicleMarker,
     isVehicleHidden,
+    placeLabels,
     routePositions,
     updateBunchingMarkers,
     updateDelayMarkers,
@@ -39,6 +40,8 @@ import { initSheet, setSheetExpanded } from './panels/sheet.js';
 
 const NARROW_SCREEN = '(max-width: 760px)';
 const VEHICLE_ZOOM = 16;
+/** At this zoom and below, a city's worth of vehicles overlaps at full size. */
+const FAR_ZOOM = 12;
 const ROUTE_MAX_ZOOM = 14;
 const ROUTE_PADDING_PX = 48;
 
@@ -79,6 +82,16 @@ mutedTileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
 }).addTo(map);
 
 initSymbols(map);
+
+/**
+ * Switch between the overview symbols and the full ones. Runs when a zoom
+ * ends, never during the gesture, so it cannot slow it down.
+ */
+function updateDetailLevel(): void {
+    map.getContainer().classList.toggle('is-far', map.getZoom() <= FAR_ZOOM);
+    placeLabels((position) => map.latLngToLayerPoint(position));
+}
+map.on('zoomend', updateDetailLevel);
 
 const vehicleLayer = L.layerGroup().addTo(map);
 const bunchingLayer = L.layerGroup().addTo(map);
@@ -146,6 +159,7 @@ async function refresh(): Promise<void> {
 
         updateDelayMarkers(uniqueDelays, vehicleLayer, live.bunching);
         updateBunchingMarkers(live.bunching, positions, bunchingLayer);
+        updateDetailLevel();
         markDataReceived(dataAgeMs(live, pipeline));
         renderOverview(uniqueDelays, live.bunching, new Set(positions.keys()), currentFreshness().state);
         hasLoaded = true;

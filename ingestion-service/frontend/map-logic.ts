@@ -14,10 +14,11 @@
  */
 
 import * as L from 'leaflet';
-import type { LayerGroup, Polyline, PopupOptions } from 'leaflet';
+import type { LatLng, LayerGroup, Polyline, PopupOptions } from 'leaflet';
 
 import type { BunchingEntry, DelayEntry } from '../src/api/types.js';
 import { escapeHtml, formatSeconds } from './lib/format.js';
+import { chooseLabels } from './lib/label-placement.js';
 import { deviationLabel, markerText, severityOf } from './lib/severity.js';
 import type { SeverityId } from './lib/severity.js';
 import { createSymbolMarker, ringSymbol, vehicleSymbol } from './lib/symbol-marker.js';
@@ -37,6 +38,10 @@ const MAP_ZOOM = 12;
 const DIMMED_CLASS = 'is-dimmed';
 const SELECTED_CLASS = 'is-selected';
 const STALE_CLASS = 'is-stale';
+const LABELLED_CLASS = 'is-labelled';
+
+/** Free space between two printed delays when the map is zoomed out. */
+const LABEL_SPACING_PX = 40;
 
 // ── Types ────────────────────────────────────────────────────────────────
 
@@ -50,6 +55,7 @@ interface DelayMarkerEntry {
     route_id: string | null;
     severity: SeverityId;
     text: string;
+    deviationSeconds: number;
 }
 
 /** A legend category: one severity, or the vehicles of bunched pairs. */
@@ -272,7 +278,7 @@ function createDelayMarker(delay: DelayEntry, position: LatLon, popup: string, l
         .bindPopup(popup, POPUP_OPTIONS)
         .addTo(layer);
 
-    const entry = { marker, misses: 0, route_id: delay.route_id, severity, text };
+    const entry = { marker, misses: 0, route_id: delay.route_id, severity, text, deviationSeconds: delay.deviation_seconds };
     applyVehicleState(delay.vehicle_id, entry);
     return entry;
 }
@@ -289,6 +295,7 @@ function updateDelayMarker(entry: DelayMarkerEntry, delay: DelayEntry, position:
         entry.severity = severity;
         entry.text = text;
     }
+    entry.deviationSeconds = delay.deviation_seconds;
     entry.route_id = delay.route_id;
     entry.misses = 0;
     applyVehicleState(delay.vehicle_id, entry);
@@ -337,6 +344,26 @@ function evictStaleDelays(seenIds: Set<string>, layer: LayerGroup): void {
         } else {
             applyVehicleState(key, entry);
         }
+    }
+}
+
+/**
+ * Mark the worst delays that fit without touching. Zoomed out, map.css prints
+ * the minutes only on these. `project` turns a position into screen pixels.
+ */
+function placeLabels(project: (position: LatLng) => { x: number; y: number }): void {
+    const candidates = [...delayCache]
+        .filter(([, entry]) => entry.text !== '')
+        .map(([id, entry]) => {
+            const { x, y } = project(entry.marker.getLatLng());
+            return { id, x, y, weight: entry.deviationSeconds };
+        });
+    const labelled = chooseLabels(candidates, LABEL_SPACING_PX);
+    for (const [id, entry] of delayCache) {
+        const element = entry.marker.getElement();
+        element?.classList.toggle(LABELLED_CLASS, labelled.has(id));
+        // Last in its group is drawn on top, so no equal vehicle hides the number.
+        if (labelled.has(id)) element?.parentElement?.append(element);
     }
 }
 
@@ -518,6 +545,7 @@ export {
     buildVehiclePositions,
     updateDelayMarkers,
     updateBunchingMarkers,
+    placeLabels,
     filterByRoute,
     getActiveRouteFilter,
     filterBySeverity,

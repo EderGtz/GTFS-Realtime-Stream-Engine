@@ -78,6 +78,7 @@ const {
     buildVehiclePositions,
     updateDelayMarkers,
     updateBunchingMarkers,
+    placeLabels,
     filterByRoute,
     getActiveRouteFilter,
     filterBySeverity,
@@ -585,6 +586,44 @@ describe('fetchLiveData', () => {
 // ═══════════════════════════════════════════════════════════════════════
 // resetState
 // ═══════════════════════════════════════════════════════════════════════
+
+describe('placeLabels', () => {
+    const isLabelled = (vehicleId) => delayCache.get(vehicleId).marker.element.classList.contains('is-labelled');
+
+    beforeEach(() => resetState());
+
+    test('labels the worst of two overlapping delays, never a vehicle without minutes', () => {
+        updateDelayMarkers([
+            makeDelay({ deviation_seconds: 400 }),
+            makeDelay({ vehicle_id: 'bus-202', deviation_seconds: 900 }),
+            makeDelay({ vehicle_id: 'bus-303' }),
+        ], createLayerMock());
+        for (const { marker } of delayCache.values()) marker.getLatLng = () => ({ lat: 0, lng: 0 });
+
+        placeLabels(() => ({ x: 0, y: 0 }));
+        expect(isLabelled('bus-101')).toBe(false);
+        expect(isLabelled('bus-202')).toBe(true);
+        expect(isLabelled('bus-303')).toBe(false);
+    });
+});
+
+describe('placeLabels stacking', () => {
+    beforeEach(() => resetState());
+
+    test('draws the labelled vehicle over an equal one in the same spot', () => {
+        updateDelayMarkers([
+            makeDelay({ deviation_seconds: 900 }),
+            makeDelay({ vehicle_id: 'bus-202', deviation_seconds: 700 }),
+        ], createLayerMock());
+        const group = document.createElement('div');
+        for (const { marker } of delayCache.values()) {
+            marker.getLatLng = () => ({ lat: 0, lng: 0 });
+            group.append(marker.element);
+        }
+        placeLabels(() => ({ x: 0, y: 0 }));
+        expect(group.lastElementChild).toBe(delayCache.get('bus-101').marker.element);
+    });
+});
 
 describe('filterBySeverity', () => {
     const isDimmed = (vehicleId) => delayCache.get(vehicleId).marker.element.classList.contains('is-dimmed');

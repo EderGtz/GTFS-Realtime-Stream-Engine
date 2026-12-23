@@ -291,6 +291,23 @@ details p { margin-top: var(--space-2); color: var(--ink-soft); }
 /* Highlighted vehicles stay readable even when all of them are on time. */
 .vehicle--on-time.is-selected .shape { r: calc(var(--size-highlighted) / 2); fill: var(--ink); }
 
+/* Zoomed out: small symbols, and minutes only where they fit (is-labelled is
+   set by placeLabels). A pressed filter leaves room to show its vehicles whole. */
+.is-far .vehicle:not(.is-labelled, .is-selected) {
+    --size-on-time: 5px;
+    --size-early: 7px;
+    --size-slight: 8px;
+    --size-late: 10px;
+    --size-very-late: 14px;
+}
+.is-far .vehicle:not(.is-labelled, .is-selected) text { display: none; }
+.is-far .vehicle:not(.is-labelled, .is-selected) .shape { stroke-width: 1px; }
+.is-far .vehicle--on-time:not(.is-selected) .shape { fill-opacity: 0.65; stroke: none; }
+.is-far .bunching:not(.is-selected) .ring-count,
+.is-far .bunching:not(.is-selected) .ring-halo,
+.is-far .bunching:not(.is-selected) .ring + .ring { display: none; }
+.is-far .bunching:not(.is-selected) .ring { stroke-width: 1.5px; }
+
 #route-chip { display: none; }
 
 #map .leaflet-bar { border: 1px solid var(--control-border); border-radius: var(--radius); box-shadow: none; }
