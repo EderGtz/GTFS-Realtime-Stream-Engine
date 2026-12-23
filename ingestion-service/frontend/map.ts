@@ -15,6 +15,7 @@ import {
     buildVehiclePositions,
     focusPopup,
     getVehicleMarker,
+    isVehicleHidden,
     routePositions,
     updateBunchingMarkers,
     updateDelayMarkers,
@@ -32,6 +33,7 @@ import {
 import { initInfoToggle } from './panels/info-toggle.js';
 import { renderLoadError, renderOverview } from './panels/overview.js';
 import { initRouteSearch } from './panels/route-search.js';
+import { initSeverityFilter, setSeverityFilter } from './panels/severity-filter.js';
 import { initSheet, setSheetExpanded } from './panels/sheet.js';
 
 const NARROW_SCREEN = '(max-width: 760px)';
@@ -79,9 +81,11 @@ const bunchingLayer = L.layerGroup().addTo(map);
 
 initInfoToggle();
 initSheet();
+initSeverityFilter();
 const routeView = initRouteSearch({
     onOpen(routeId) {
         map.closePopup();
+        setSeverityFilter(null);
         const positions = routePositions(routeId);
         if (positions.length === 0) return;
         map.fitBounds(L.latLngBounds(positions), {
@@ -98,6 +102,7 @@ const routeView = initRouteSearch({
 function focusVehicle(vehicleId: string, showPopup: boolean): void {
     const marker = getVehicleMarker(vehicleId);
     if (!marker) return;
+    if (isVehicleHidden(vehicleId)) setSeverityFilter(null);
     setSheetExpanded(false);
     map.setView(marker.getLatLng(), Math.max(map.getZoom(), VEHICLE_ZOOM), { animate });
     if (!showPopup) {
@@ -135,7 +140,7 @@ async function refresh(): Promise<void> {
         ]);
         const { uniqueDelays, positions } = buildVehiclePositions(live.delays);
 
-        updateDelayMarkers(uniqueDelays, vehicleLayer);
+        updateDelayMarkers(uniqueDelays, vehicleLayer, live.bunching);
         updateBunchingMarkers(live.bunching, positions, bunchingLayer);
         markDataReceived(dataAgeMs(live, pipeline));
         renderOverview(uniqueDelays, live.bunching, new Set(positions.keys()), currentFreshness().state);

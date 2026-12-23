@@ -75,6 +75,8 @@ const {
     updateBunchingMarkers,
     filterByRoute,
     getActiveRouteFilter,
+    filterBySeverity,
+    isVehicleHidden,
     resetState,
     delayCache,
     bunchingCache,
@@ -258,6 +260,29 @@ describe('formatPopup', () => {
     });
 });
 
+describe('bunched partner in popups', () => {
+    test('names the partner and says when it is not on the map', () => {
+        const html = formatPopup(makeDelay(), [makeBunching()], new Set(['bus-101']));
+        expect(html).toContain('bus-202, closest 13 m');
+        expect(html).toContain('bus-202 is not on the map');
+    });
+
+    test('omits the note when both vehicles are on the map', () => {
+        const html = formatPopup(makeDelay(), [makeBunching()], new Set(['bus-101', 'bus-202']));
+        expect(html).toContain('Bunched with');
+        expect(html).not.toContain('not on the map');
+    });
+
+    test('says nothing for a vehicle outside every pair', () => {
+        expect(formatPopup(makeDelay({ vehicle_id: 'bus-9' }), [makeBunching()])).not.toContain('Bunched with');
+    });
+
+    test('escapes the partner ID', () => {
+        const html = formatPopup(makeDelay(), [makeBunching({ vehicle_b: '<i>' })]);
+        expect(html).not.toContain('<i>');
+    });
+});
+
 describe('formatBunchingPopup', () => {
     test('includes route, vehicles, distance, duration', () => {
         const html = formatBunchingPopup(makeBunching());
@@ -438,6 +463,16 @@ describe('updateBunchingMarkers', () => {
         expect(L.polyline).not.toHaveBeenCalled();
     });
 
+    test('marks one ring per pair with a 2, even with one position known', () => {
+        const ringHtml = () => L.marker.mock.calls.map(([, options]) => options.icon.html);
+        updateBunchingMarkers([makeBunching()], new Map([['bus-202', [42.35, -71.06]]]), createLayerMock());
+        expect(ringHtml()).toHaveLength(1);
+        expect(ringHtml()[0]).toContain('>2<');
+
+        updateBunchingMarkers([makeBunching()], bothPositions, createLayerMock());
+        expect(ringHtml().filter((html) => html.includes('>2<'))).toHaveLength(1);
+    });
+
     test('completes the pair when the missing position arrives later', () => {
         const layer = createLayerMock();
         updateBunchingMarkers([makeBunching()], new Map(), layer);
@@ -546,6 +581,61 @@ describe('fetchLiveData', () => {
 // ═══════════════════════════════════════════════════════════════════════
 // resetState
 // ═══════════════════════════════════════════════════════════════════════
+
+describe('filterBySeverity', () => {
+    const isDimmed = (vehicleId) => delayCache.get(vehicleId).marker.element.classList.contains('is-dimmed');
+    const lateAndOnTime = () => [makeDelay({ deviation_seconds: 400 }), makeDelay({ vehicle_id: 'bus-202' })];
+
+    beforeEach(() => resetState());
+
+    test('highlights one severity and dims the rest', () => {
+        updateDelayMarkers(lateAndOnTime(), createLayerMock());
+        filterBySeverity('late');
+        expect(isDimmed('bus-101')).toBe(false);
+        expect(isDimmed('bus-202')).toBe(true);
+        expect(isVehicleHidden('bus-202')).toBe(true);
+        filterBySeverity(null);
+        expect(isDimmed('bus-202')).toBe(false);
+    });
+
+    test('follows a vehicle whose severity changes', () => {
+        const layer = createLayerMock();
+        updateDelayMarkers(lateAndOnTime(), layer);
+        filterBySeverity('late');
+        updateDelayMarkers([makeDelay(), makeDelay({ vehicle_id: 'bus-202', deviation_seconds: 500 })], layer);
+        expect(isDimmed('bus-101')).toBe(true);
+        expect(isDimmed('bus-202')).toBe(false);
+    });
+
+    test('highlights the vehicles of bunched pairs, also when the pair appears later', () => {
+        const layer = createLayerMock();
+        const { uniqueDelays, positions } = buildVehiclePositions([...lateAndOnTime(), makeDelay({ vehicle_id: 'bus-303' })]);
+        updateDelayMarkers(uniqueDelays, layer);
+        filterBySeverity('bunched');
+        expect(isDimmed('bus-101')).toBe(true);
+        updateBunchingMarkers([makeBunching()], positions, layer);
+        expect(isDimmed('bus-101')).toBe(false);
+        expect(isDimmed('bus-303')).toBe(true);
+    });
+
+    test('dims the rings of bunched pairs under any other category', () => {
+        updateBunchingMarkers([makeBunching()], new Map([['bus-101', [42.36, -71.05]]]), createLayerMock());
+        filterBySeverity('late');
+        const [ring] = bunchingCache.get('Red:bus-101:bus-202').markers;
+        expect(ring.element.classList.contains('is-dimmed')).toBe(true);
+    });
+
+    test('combines with the route filter', () => {
+        updateDelayMarkers([
+            makeDelay({ deviation_seconds: 400 }),
+            makeDelay({ vehicle_id: 'bus-202', deviation_seconds: 400, route_id: '28' }),
+        ], createLayerMock());
+        filterByRoute('28');
+        filterBySeverity('late');
+        expect(isDimmed('bus-101')).toBe(true);
+        expect(isDimmed('bus-202')).toBe(false);
+    });
+});
 
 describe('resetState', () => {
     test('clears the caches and the filter', () => {

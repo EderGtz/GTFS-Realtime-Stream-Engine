@@ -4,7 +4,7 @@
  * WHAT THIS FILE OWNS:
  *   - marker caches (vehicles + bunching events) and their eviction
  *   - popup HTML builders for both marker kinds
- *   - the route filter (dim everything except one route)
+ *   - the route and severity filters (dim everything else)
  *
  * Markers are HTML icons, so every color, size and shape lives in map.css.
  * This file only decides which classes apply.
@@ -55,11 +55,15 @@ interface DelayMarkerEntry {
     text: string;
 }
 
+/** A legend category: one severity, or the vehicles of bunched pairs. */
+type SeverityFilter = SeverityId | 'bunched';
+
 /** Vehicle A, vehicle B, link. A slot is null while its position is unknown. */
 type BunchingMarkers = [Marker | null, Marker | null, Polyline | null];
 
 interface BunchingMarkerEntry {
     markers: BunchingMarkers;
+    vehicleIds: [string, string];
     /** Consecutive refreshes this event was absent from. */
     misses: number;
     route_id: string | null;
@@ -71,6 +75,7 @@ const delayCache = new Map<string, DelayMarkerEntry>();
 const bunchingCache = new Map<string, BunchingMarkerEntry>();
 
 let activeRouteFilter: string | null = null;
+let activeSeverityFilter: SeverityFilter | null = null;
 
 // ── Cache keys ───────────────────────────────────────────────────────────
 
@@ -94,7 +99,29 @@ function routeButton(routeId: string | null): string {
     return `<button type="button" class="text-button" data-open-route="${id}">See route ${id}</button>`;
 }
 
-function formatPopup(entry: DelayEntry): string {
+/** One row per bunched partner, and a note for partners missing from the map. */
+function partnerHtml(vehicleId: string, pairs: BunchingEntry[], located: ReadonlySet<string>): { rows: string; notes: string } {
+    let rows = '';
+    let notes = '';
+    for (const pair of pairs) {
+        if (pair.vehicle_a !== vehicleId && pair.vehicle_b !== vehicleId) continue;
+        const partner = pair.vehicle_a === vehicleId ? pair.vehicle_b : pair.vehicle_a;
+        rows += popupRow('Bunched with', `${partner}, closest ${Math.round(pair.min_distance_meters)} m`);
+        if (!located.has(partner)) notes += missingPartnerNote(partner);
+    }
+    return { rows, notes };
+}
+
+function missingPartnerNote(vehicleId: string): string {
+    return `<p class="popup-note">${escapeHtml(vehicleId)} is not on the map: it has not reached a stop in the last 3 minutes.</p>`;
+}
+
+function formatPopup(
+    entry: DelayEntry,
+    pairs: BunchingEntry[] = [],
+    located: ReadonlySet<string> = new Set(),
+): string {
+    const partners = partnerHtml(entry.vehicle_id, pairs, located);
     const title = entry.route_long_name || entry.route_id || 'Unknown route';
     const severity = severityOf(entry.deviation_seconds);
     const offset = formatSeconds(entry.deviation_seconds);
@@ -107,12 +134,14 @@ function formatPopup(entry: DelayEntry): string {
             ${popupRow('Vehicle', entry.vehicle_id)}
             ${popupRow(`Last ${entry.kind === 'departure' ? 'departure' : 'arrival'}`, `${offset} ${direction} schedule`)}
             ${popupRow('Trip', entry.trip_id || 'Unknown')}
+            ${partners.rows}
         </dl>
+        ${partners.notes}
         ${routeButton(entry.route_id)}
     `;
 }
 
-function formatBunchingPopup(entry: BunchingEntry): string {
+function formatBunchingPopup(entry: BunchingEntry, missingVehicles: string[] = []): string {
     const durationMs = new Date(entry.end_time).getTime() - new Date(entry.start_time).getTime();
     return `
         <p class="popup-status popup-status--bunched">Bunched pair</p>
@@ -122,6 +151,7 @@ function formatBunchingPopup(entry: BunchingEntry): string {
             ${popupRow('Closest', `${Math.round(entry.min_distance_meters)} m apart`)}
             ${popupRow('Together for', formatSeconds(durationMs / 1000))}
         </dl>
+        ${missingVehicles.map(missingPartnerNote).join('')}
         ${routeButton(entry.route_id)}
     `;
 }
@@ -195,29 +225,56 @@ function vehicleIcon(severity: SeverityId, text: string): DivIcon {
     });
 }
 
-function isDimmed(routeId: string | null): boolean {
+function isOtherRoute(routeId: string | null): boolean {
     return activeRouteFilter !== null && routeId !== activeRouteFilter;
+}
+
+function isBunched(vehicleId: string): boolean {
+    return [...bunchingCache.values()].some((entry) => entry.vehicleIds.includes(vehicleId));
+}
+
+function isVehicleDimmed(vehicleId: string, entry: DelayMarkerEntry): boolean {
+    if (isOtherRoute(entry.route_id)) return true;
+    if (activeSeverityFilter === null) return false;
+    if (activeSeverityFilter === 'bunched') return !isBunched(vehicleId);
+    return entry.severity !== activeSeverityFilter;
+}
+
+function isBunchingDimmed(entry: BunchingMarkerEntry): boolean {
+    if (isOtherRoute(entry.route_id)) return true;
+    return activeSeverityFilter !== null && activeSeverityFilter !== 'bunched';
 }
 
 /**
  * Single place that turns state into classes. Filter and staleness used to
  * write opacities separately, so the last writer hid the other's state.
  */
-function applyState(
-    layers: ReadonlyArray<Marker | Polyline | null>,
-    entry: { misses: number; route_id: string | null },
-): void {
+function applyClasses(layers: ReadonlyArray<Marker | Polyline | null>, dimmed: boolean, stale: boolean): void {
+    const isFiltering = activeRouteFilter !== null || activeSeverityFilter !== null;
     for (const layer of layers) {
         const classes = layer?.getElement()?.classList;
-        classes?.toggle(DIMMED_CLASS, isDimmed(entry.route_id));
-        classes?.toggle(SELECTED_CLASS, activeRouteFilter !== null && entry.route_id === activeRouteFilter);
-        classes?.toggle(STALE_CLASS, entry.misses > 0);
+        classes?.toggle(DIMMED_CLASS, dimmed);
+        classes?.toggle(SELECTED_CLASS, isFiltering && !dimmed);
+        classes?.toggle(STALE_CLASS, stale);
     }
+}
+
+function applyVehicleState(vehicleId: string, entry: DelayMarkerEntry): void {
+    applyClasses([entry.marker], isVehicleDimmed(vehicleId, entry), entry.misses > 0);
+}
+
+function applyBunchingState(entry: BunchingMarkerEntry): void {
+    applyClasses(entry.markers, isBunchingDimmed(entry), entry.misses > 0);
+}
+
+function applyAllStates(): void {
+    for (const [vehicleId, entry] of delayCache) applyVehicleState(vehicleId, entry);
+    for (const entry of bunchingCache.values()) applyBunchingState(entry);
 }
 
 // ── Vehicle markers ──────────────────────────────────────────────────────
 
-function createDelayMarker(delay: DelayEntry, position: LatLon, layer: LayerGroup): DelayMarkerEntry {
+function createDelayMarker(delay: DelayEntry, position: LatLon, popup: string, layer: LayerGroup): DelayMarkerEntry {
     const severity = severityOf(delay.deviation_seconds);
     const text = markerText(delay.deviation_seconds);
     const marker = L.marker(position, {
@@ -227,20 +284,20 @@ function createDelayMarker(delay: DelayEntry, position: LatLon, layer: LayerGrou
         // the vehicles that matter and opens the same popup.
         keyboard: false,
     })
-        .bindPopup(formatPopup(delay), POPUP_OPTIONS)
+        .bindPopup(popup, POPUP_OPTIONS)
         .addTo(layer);
 
     const entry = { marker, misses: 0, route_id: delay.route_id, severity, text };
-    applyState([marker], entry);
+    applyVehicleState(delay.vehicle_id, entry);
     return entry;
 }
 
-function updateDelayMarker(entry: DelayMarkerEntry, delay: DelayEntry, position: LatLon): void {
+function updateDelayMarker(entry: DelayMarkerEntry, delay: DelayEntry, position: LatLon, popup: string): void {
     const severity = severityOf(delay.deviation_seconds);
     const text = markerText(delay.deviation_seconds);
 
     entry.marker.setLatLng(position);
-    updatePopup(entry.marker, formatPopup(delay));
+    updatePopup(entry.marker, popup);
     // setIcon rebuilds the element, so skip it when nothing visible changed.
     if (severity !== entry.severity || text !== entry.text) {
         entry.marker.setIcon(vehicleIcon(severity, text));
@@ -250,12 +307,16 @@ function updateDelayMarker(entry: DelayMarkerEntry, delay: DelayEntry, position:
     }
     entry.route_id = delay.route_id;
     entry.misses = 0;
-    applyState([entry.marker], entry);
+    applyVehicleState(delay.vehicle_id, entry);
 }
 
-/** Create or update a marker per vehicle. Returns the vehicle IDs seen. */
-function updateDelayMarkers(delays: DelayEntry[], layer: LayerGroup): Set<string> {
+/**
+ * Create or update a marker per vehicle. `pairs` lets a popup name the bunched
+ * partner. Returns the vehicle IDs seen.
+ */
+function updateDelayMarkers(delays: DelayEntry[], layer: LayerGroup, pairs: BunchingEntry[] = []): Set<string> {
     const seen = new Set<string>();
+    const located = new Set(delays.filter(positionOf).map(delayMarkerKey));
 
     for (const delay of delays) {
         const position = positionOf(delay);
@@ -264,11 +325,12 @@ function updateDelayMarkers(delays: DelayEntry[], layer: LayerGroup): Set<string
         const key = delayMarkerKey(delay);
         seen.add(key);
 
+        const popup = formatPopup(delay, pairs, located);
         const cached = delayCache.get(key);
         if (cached) {
-            updateDelayMarker(cached, delay, position);
+            updateDelayMarker(cached, delay, position, popup);
         } else {
-            delayCache.set(key, createDelayMarker(delay, position, layer));
+            delayCache.set(key, createDelayMarker(delay, position, popup, layer));
         }
     }
 
@@ -289,18 +351,22 @@ function evictStaleDelays(seenIds: Set<string>, layer: LayerGroup): void {
             layer.removeLayer(entry.marker);
             delayCache.delete(key);
         } else {
-            applyState([entry.marker], entry);
+            applyVehicleState(key, entry);
         }
     }
 }
 
 // ── Bunching markers ─────────────────────────────────────────────────────
 
-function createBunchingRing(position: LatLon, popup: string, layer: LayerGroup): Marker {
+/**
+ * The first ring of a pair carries a "2": from afar both rings overlap, and
+ * when only one vehicle has a known position its ring stands for the pair.
+ */
+function createBunchingRing(position: LatLon, isFirst: boolean, popup: string, layer: LayerGroup): Marker {
     return L.marker(position, {
         icon: L.divIcon({
             className: 'bunching',
-            html: '<span class="bunching-ring"></span>',
+            html: `<span class="bunching-ring"></span>${isFirst ? '<span class="bunching-count">2</span>' : ''}`,
             iconSize: [BUNCHING_ICON_PX, BUNCHING_ICON_PX],
         }),
         // Below the vehicles, so the ring never blocks a vehicle's own popup.
@@ -314,11 +380,12 @@ function createBunchingRing(position: LatLon, popup: string, layer: LayerGroup):
 function placeBunchingRing(
     ring: Marker | null,
     position: LatLon | undefined,
+    isFirst: boolean,
     popup: string,
     layer: LayerGroup,
 ): Marker | null {
     if (!position) return ring;
-    if (!ring) return createBunchingRing(position, popup, layer);
+    if (!ring) return createBunchingRing(position, isFirst, popup, layer);
     ring.setLatLng(position);
     updatePopup(ring, popup);
     return ring;
@@ -353,14 +420,16 @@ function placeBunchingEvent(
     popup: string,
     layer: LayerGroup,
 ): void {
-    const [ringA, ringB, link] = entry.markers;
+    const [oldRingA, oldRingB, link] = entry.markers;
+    const ringA = placeBunchingRing(oldRingA, positionA, oldRingB === null, popup, layer);
+    const ringB = placeBunchingRing(oldRingB, positionB, ringA === null, popup, layer);
     entry.markers = [
-        placeBunchingRing(ringA, positionA, popup, layer),
-        placeBunchingRing(ringB, positionB, popup, layer),
+        ringA,
+        ringB,
         placeBunchingLink(link, positionA, positionB, popup, layer),
     ];
     entry.misses = 0;
-    applyState(entry.markers, entry);
+    applyBunchingState(entry);
 }
 
 function updateBunchingMarkers(
@@ -376,19 +445,27 @@ function updateBunchingMarkers(
 
         let entry = bunchingCache.get(key);
         if (!entry) {
-            entry = { markers: [null, null, null], misses: 0, route_id: event.route_id };
+            entry = {
+                markers: [null, null, null],
+                vehicleIds: [event.vehicle_a, event.vehicle_b],
+                misses: 0,
+                route_id: event.route_id,
+            };
             bunchingCache.set(key, entry);
         }
         placeBunchingEvent(
             entry,
             positions.get(event.vehicle_a),
             positions.get(event.vehicle_b),
-            formatBunchingPopup(event),
+            formatBunchingPopup(event, [event.vehicle_a, event.vehicle_b].filter((id) => !positions.has(id))),
             layer,
         );
     }
 
     evictStaleBunching(seen, layer);
+    // Vehicles are drawn before the pairs, so the pairs may have just changed
+    // which vehicles this filter highlights.
+    if (activeSeverityFilter === 'bunched') applyAllStates();
     return seen;
 }
 
@@ -404,19 +481,26 @@ function evictStaleBunching(seenKeys: Set<string>, layer: LayerGroup): void {
             }
             bunchingCache.delete(key);
         } else {
-            applyState(entry.markers, entry);
+            applyBunchingState(entry);
         }
     }
 }
 
-// ── Route filter ─────────────────────────────────────────────────────────
+// ── Filters ──────────────────────────────────────────────────────────────
 
 /** Dim every marker outside `routeId`; null shows all routes again. */
 function filterByRoute(routeId: string | null): void {
     activeRouteFilter = routeId;
-    for (const entry of delayCache.values()) applyState([entry.marker], entry);
-    for (const entry of bunchingCache.values()) applyState(entry.markers, entry);
+    applyAllStates();
 }
+
+/** Dim every marker outside one legend category; null shows them all again. */
+function filterBySeverity(filter: SeverityFilter | null): void {
+    activeSeverityFilter = filter;
+    applyAllStates();
+}
+
+function getActiveSeverityFilter(): SeverityFilter | null { return activeSeverityFilter; }
 
 function getActiveRouteFilter(): string | null { return activeRouteFilter; }
 
@@ -430,6 +514,11 @@ function routePositions(routeId: string): LatLon[] {
         });
 }
 
+function isVehicleHidden(vehicleId: string): boolean {
+    const entry = delayCache.get(vehicleId);
+    return entry !== undefined && isVehicleDimmed(vehicleId, entry);
+}
+
 function getVehicleMarker(vehicleId: string): Marker | null {
     return delayCache.get(vehicleId)?.marker ?? null;
 }
@@ -441,6 +530,7 @@ function resetState(): void {
     delayCache.clear();
     bunchingCache.clear();
     activeRouteFilter = null;
+    activeSeverityFilter = null;
 }
 
 export {
@@ -459,10 +549,13 @@ export {
     updateBunchingMarkers,
     filterByRoute,
     getActiveRouteFilter,
+    filterBySeverity,
+    getActiveSeverityFilter,
+    isVehicleHidden,
     routePositions,
     getVehicleMarker,
     focusPopup,
     resetState,
 };
 
-export type { DelayMarkerEntry, BunchingMarkerEntry, LatLon };
+export type { SeverityFilter, DelayMarkerEntry, BunchingMarkerEntry, LatLon };

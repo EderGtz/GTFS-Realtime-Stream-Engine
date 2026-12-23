@@ -29,48 +29,48 @@
         </header>
         <p id="freshness-announcer" class="visually-hidden" role="status"></p>
 
-        <ul class="legend" aria-label="Vehicles by how far off schedule they are">
-            <li data-severity="very-late">
+        <ul class="legend" aria-label="Vehicles by how far off schedule they are. Press one to highlight it on the map.">
+            <li><button type="button" data-severity="very-late" aria-pressed="false">
                 <span class="legend-symbol"><span class="symbol symbol--very-late" aria-hidden="true">12</span></span>
                 <span class="legend-label">Very late</span>
                 <span class="legend-range">over 10 min</span>
                 <span class="legend-bar" aria-hidden="true"><span></span></span>
                 <span class="legend-count">&ndash;</span>
-            </li>
-            <li data-severity="late">
+            </button></li>
+            <li><button type="button" data-severity="late" aria-pressed="false">
                 <span class="legend-symbol"><span class="symbol symbol--late" aria-hidden="true">7</span></span>
                 <span class="legend-label">Late</span>
                 <span class="legend-range">5 to 10 min</span>
                 <span class="legend-bar" aria-hidden="true"><span></span></span>
                 <span class="legend-count">&ndash;</span>
-            </li>
-            <li data-severity="slight">
+            </button></li>
+            <li><button type="button" data-severity="slight" aria-pressed="false">
                 <span class="legend-symbol"><span class="symbol symbol--slight" aria-hidden="true"></span></span>
                 <span class="legend-label">Slightly late</span>
                 <span class="legend-range">3 to 5 min</span>
                 <span class="legend-bar" aria-hidden="true"><span></span></span>
                 <span class="legend-count">&ndash;</span>
-            </li>
-            <li data-severity="early">
+            </button></li>
+            <li><button type="button" data-severity="early" aria-pressed="false">
                 <span class="legend-symbol"><span class="symbol symbol--early" aria-hidden="true"></span></span>
                 <span class="legend-label">Early</span>
                 <span class="legend-range">over 3 min</span>
                 <span class="legend-bar" aria-hidden="true"><span></span></span>
                 <span class="legend-count">&ndash;</span>
-            </li>
-            <li data-severity="on-time">
+            </button></li>
+            <li><button type="button" data-severity="on-time" aria-pressed="false">
                 <span class="legend-symbol"><span class="symbol symbol--on-time" aria-hidden="true"></span></span>
                 <span class="legend-label">On time</span>
                 <span class="legend-range">within 3 min</span>
                 <span class="legend-bar" aria-hidden="true"><span></span></span>
                 <span class="legend-count">&ndash;</span>
-            </li>
-            <li data-severity="bunched">
+            </button></li>
+            <li><button type="button" data-severity="bunched" aria-pressed="false">
                 <span class="legend-symbol"><span class="bunching-ring" aria-hidden="true"></span></span>
                 <span class="legend-label">Bunched</span>
                 <span class="legend-range">pairs within 100 m</span>
                 <span class="legend-count">&ndash;</span>
-            </li>
+            </button></li>
         </ul>
 
         <div id="sheet-body">
@@ -157,8 +157,8 @@
             <p>Every MBTA bus, subway and commuter rail vehicle that reached or left a stop in the last 3 minutes, compared with its timetable. The map updates every 30 seconds.</p>
 
             <h3>Reading the map</h3>
-            <p>Small grey dots are on time. Markers grow and darken with the delay, and past 5 minutes they show the minutes late. Blue diamonds are running early.</p>
-            <p>A ring marks a <strong>bunched pair</strong>: two vehicles on the same route and direction that stayed within 100 meters of each other. Riders behind them wait longer. If one of the two has not reached a stop in the last 3 minutes, its position is unknown and only one ring appears.</p>
+            <p>Small grey dots are on time. Markers grow and darken with the delay, and past 5 minutes they show the minutes late. Blue diamonds are running early. Press a category in the legend to highlight only those vehicles, and press it again to show all.</p>
+            <p>A ring marks a <strong>bunched pair</strong>: two vehicles on the same route and direction that stayed within 100 meters of each other. Riders behind them wait longer. If one of the two has not reached a stop in the last 3 minutes, its position is unknown and only one ring, marked with a 2, appears.</p>
 
             <h3>What is missing</h3>
             <p>Vehicles between stops for more than 3 minutes, and trips that are not in the published timetable. Differences over 30 minutes are discarded because they are usually matching errors.</p>

@@ -22,7 +22,7 @@ import { drawChart } from '../../frontend/charts/history-chart.js';
 import { ApiError } from '../../frontend/lib/api.js';
 import { summarizeHistory } from '../../frontend/lib/history-summary.js';
 import { SEVERITIES } from '../../frontend/lib/severity.js';
-import { getActiveRouteFilter, resetState } from '../../frontend/map-logic.js';
+import { getActiveRouteFilter, getActiveSeverityFilter, resetState } from '../../frontend/map-logic.js';
 import {
     DELAYED_AFTER_MS,
     STALE_AFTER_MS,
@@ -35,6 +35,7 @@ import {
 } from '../../frontend/panels/freshness.js';
 import { emptyMessage, latestVehicles, renderLoadError, renderOverview } from '../../frontend/panels/overview.js';
 import { initRouteSearch, liveFiguresHtml, searchErrorMessage } from '../../frontend/panels/route-search.js';
+import { initSeverityFilter } from '../../frontend/panels/severity-filter.js';
 import { initSheet } from '../../frontend/panels/sheet.js';
 
 const MAP_HTML = readFileSync(join(import.meta.dirname, '../../src/public/map.html'), 'utf8');
@@ -376,6 +377,25 @@ describe('route view', () => {
     test('labels the count as stops, and explains an idle route', () => {
         expect(liveFiguresHtml(makePerformance('28', 4))).toContain('75% of 4');
         expect(liveFiguresHtml(makePerformance('28', 0))).toContain('No vehicle on this route');
+    });
+});
+
+describe('severity filter', () => {
+    const button = (id: string) => document.querySelector<HTMLButtonElement>(`.legend button[data-severity="${id}"]`);
+
+    test('turns on, switches category and turns off', () => {
+        initSeverityFilter();
+        button('late')?.click();
+        expect(getActiveSeverityFilter()).toBe('late');
+        expect(button('late')?.getAttribute('aria-pressed')).toBe('true');
+
+        button('bunched')?.click();
+        expect(getActiveSeverityFilter()).toBe('bunched');
+        expect(button('late')?.getAttribute('aria-pressed')).toBe('false');
+
+        button('bunched')?.click();
+        expect(getActiveSeverityFilter()).toBeNull();
+        expect(button('bunched')?.getAttribute('aria-pressed')).toBe('false');
     });
 });
 
