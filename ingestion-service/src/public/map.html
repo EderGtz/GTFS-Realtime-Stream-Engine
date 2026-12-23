@@ -4,90 +4,178 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>MBTA Live Transit Map</title>
-    <link rel="stylesheet" href="/dist/map.css" />
-    <link rel="stylesheet" href="/map.css" />
+    <meta name="description" content="How late Boston's buses and trains are right now, measured against the published timetable from the raw MBTA feed.">
+    <meta name="theme-color" content="#14202b">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="preload" href="/fonts/barlow-500.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/dist/map.css">
+    <link rel="stylesheet" href="/map.css">
 </head>
 <body>
-    <div id="map"></div>
-    <div id="legend">
-        <h4>Schedule Deviation</h4>
-        <div><span class="dot" style="background:#2ecc71"></span> On time (&plusmn;2 min)</div>
-        <div><span class="dot" style="background:#f1c40f"></span> Slightly late (2&ndash;5 min)</div>
-        <div><span class="dot" style="background:#e67e22"></span> Late (5&ndash;10 min)</div>
-        <div><span class="dot" style="background:#e74c3c"></span> Very late (&gt;10 min)</div>
-        <div><span class="dot" style="background:#3498db"></span> Early (&gt;2 min)</div>
-        <hr>
-        <div><span class="dot" style="background:#9b59b6; border: 2px solid #6c3483; width:10px; height:10px;"></span> Bunching vehicle</div>
-        <div><span class="line" style="background:#9b59b6"></span> Bunching link</div>
-    </div>
-    <button id="route-search-btn" title="Search route performance">&#128269;</button>
-    <div id="route-search-panel">
-        <div class="search-header">
-            <input type="text" id="route-search-input" placeholder="Type the route ID (e.g. 28, Red, Green-D)" autocomplete="off" spellcheck="false" />
-            <button class="search-close-btn" id="route-search-close" title="Close">&times;</button>
+    <aside id="sidebar" aria-label="Live figures">
+        <header class="sign">
+            <div class="sign-bar">
+                <h1>MBTA Live</h1>
+                <p id="freshness" data-state="loading">Loading</p>
+                <button type="button" id="info-toggle" class="icon-button" aria-label="About this map" aria-haspopup="dialog">
+                    <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M10 9.2v4.6M10 6.2v.1"/></svg>
+                </button>
+                <button type="button" id="sheet-toggle" class="icon-button" aria-label="Show details" aria-expanded="false" aria-controls="sheet-body">
+                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 12.5 10 7l5.5 5.5"/></svg>
+                </button>
+            </div>
+            <p class="sign-lede">How far Boston's buses and trains are running from their timetable right now.</p>
+            <p id="headline"><span class="headline-text">Loading live vehicles</span></p>
+        </header>
+        <p id="freshness-announcer" class="visually-hidden" role="status"></p>
+
+        <ul class="legend" aria-label="Vehicles by how far off schedule they are">
+            <li data-severity="very-late">
+                <span class="legend-symbol"><span class="symbol symbol--very-late" aria-hidden="true">12</span></span>
+                <span class="legend-label">Very late</span>
+                <span class="legend-range">over 10 min</span>
+                <span class="legend-bar" aria-hidden="true"><span></span></span>
+                <span class="legend-count">&ndash;</span>
+            </li>
+            <li data-severity="late">
+                <span class="legend-symbol"><span class="symbol symbol--late" aria-hidden="true">7</span></span>
+                <span class="legend-label">Late</span>
+                <span class="legend-range">5 to 10 min</span>
+                <span class="legend-bar" aria-hidden="true"><span></span></span>
+                <span class="legend-count">&ndash;</span>
+            </li>
+            <li data-severity="slight">
+                <span class="legend-symbol"><span class="symbol symbol--slight" aria-hidden="true"></span></span>
+                <span class="legend-label">Slightly late</span>
+                <span class="legend-range">3 to 5 min</span>
+                <span class="legend-bar" aria-hidden="true"><span></span></span>
+                <span class="legend-count">&ndash;</span>
+            </li>
+            <li data-severity="early">
+                <span class="legend-symbol"><span class="symbol symbol--early" aria-hidden="true"></span></span>
+                <span class="legend-label">Early</span>
+                <span class="legend-range">over 3 min</span>
+                <span class="legend-bar" aria-hidden="true"><span></span></span>
+                <span class="legend-count">&ndash;</span>
+            </li>
+            <li data-severity="on-time">
+                <span class="legend-symbol"><span class="symbol symbol--on-time" aria-hidden="true"></span></span>
+                <span class="legend-label">On time</span>
+                <span class="legend-range">within 3 min</span>
+                <span class="legend-bar" aria-hidden="true"><span></span></span>
+                <span class="legend-count">&ndash;</span>
+            </li>
+            <li data-severity="bunched">
+                <span class="legend-symbol"><span class="bunching-ring" aria-hidden="true"></span></span>
+                <span class="legend-label">Bunched</span>
+                <span class="legend-range">pairs within 100 m</span>
+                <span class="legend-count">&ndash;</span>
+            </li>
+        </ul>
+
+        <div id="sheet-body">
+            <form id="route-search-form" role="search">
+                <label for="route-search-input">Find a route</label>
+                <div class="search-field">
+                    <input type="text" id="route-search-input" list="route-options" placeholder="28, Red, Green-D" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="route-search-message">
+                    <button type="submit" class="icon-button" aria-label="Search">
+                        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.75" cy="8.75" r="5.25"/><path d="m12.75 12.75 4 4"/></svg>
+                    </button>
+                </div>
+                <datalist id="route-options"></datalist>
+                <p id="route-search-message" role="status"></p>
+            </form>
+
+            <div id="overview">
+                <section aria-labelledby="worst-title">
+                    <h2 id="worst-title">Furthest behind</h2>
+                    <ol id="worst-list" class="list"><li class="empty-note">Loading</li></ol>
+                </section>
+                <section id="bunching-section" aria-labelledby="bunching-title" hidden>
+                    <h2 id="bunching-title">Bunched pairs</h2>
+                    <ul id="bunching-list" class="list"></ul>
+                </section>
+            </div>
+
+            <div id="route-view" hidden>
+                <button type="button" id="route-back" class="text-button">
+                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4.5 6.5 10l5.5 5.5"/></svg>
+                    All routes
+                </button>
+                <div class="route-heading">
+                    <span id="route-id" class="route-id"></span>
+                    <h2 id="route-title" tabindex="-1"></h2>
+                </div>
+
+                <section aria-labelledby="route-live-title">
+                    <h3 id="route-live-title">Last 3 minutes</h3>
+                    <div id="route-live"></div>
+                </section>
+
+                <section aria-labelledby="route-history-title">
+                    <div class="section-heading">
+                        <h3 id="route-history-title">Stops on time, by hour</h3>
+                        <div class="segmented" role="group" aria-label="History range">
+                            <button type="button" data-days="1" aria-pressed="false" aria-label="1 day">1d</button>
+                            <button type="button" data-days="3" aria-pressed="false" aria-label="3 days">3d</button>
+                            <button type="button" data-days="7" aria-pressed="true" aria-label="7 days">7d</button>
+                            <button type="button" data-days="14" aria-pressed="false" aria-label="14 days">14d</button>
+                        </div>
+                    </div>
+                    <p id="history-message" class="empty-note" role="status"></p>
+                    <div id="history-chart-wrap" hidden>
+                        <canvas id="history-chart" role="img" aria-label="Percentage of stops on time over the selected range. The figures below summarize it."></canvas>
+                    </div>
+                    <div id="history-summary"></div>
+                </section>
+
+                <details>
+                    <summary>How to read these figures</summary>
+                    <p>A stop is on time when the vehicle arrives or leaves within 3 minutes of the timetable, early or late.</p>
+                    <p>Gaps ignore direction: 2 minutes early and 2 minutes late both count as 2 minutes. One vehicle counts once for every stop it makes.</p>
+                    <p>In the chart, the line is the average, weighted by the vehicles in service. On ranges over a day, each band runs from the worst hour to the best hour in that block. Blank stretches had no service. Hours use your time zone.</p>
+                </details>
+            </div>
         </div>
-        <div id="route-search-results"></div>
-        <div id="route-search-help" style="display:none; padding:10px 14px; font-size:12px; line-height:1.6; color:#000000; border-top:1px solid #eee;">
-            <div style="margin-bottom:6px"><strong>The search takes route IDs</strong> (like 1, 28, Red, Green-D), not vehicle IDs. Case doesn't matter.</div>
-            <div style="margin-bottom:6px"><strong>What these metrics mean:</strong></div>
-            <div style="margin-bottom:3px"><span style="color:#888">Vehicles tracked</span> &mdash; number of buses with recorded deviations in the last 3 minutes</div>
-            <div style="margin-bottom:3px"><span style="color:#888">Avg deviation</span> &mdash; average minutes off schedule (early or late)</div>
-            <div style="margin-bottom:3px"><span style="color:#888">P95 deviation</span> &mdash; 95% of vehicles are this late or less</div>
-            <div style="margin-bottom:3px"><span style="color:#888">Max deviation</span> &mdash; the single worst off-schedule vehicle</div>
-            <div style="margin-bottom:3px"><span style="color:#888">On time</span> &mdash; percentage of vehicles within &plusmn;3 minutes of schedule (APTA standard)</div>
-            <div style="margin-bottom:3px"><span style="color:#888">Active events</span> &mdash; bunching pairs currently detected</div>
-            <div><span style="color:#888">Closest pair</span> &mdash; minimum distance between any bunched vehicles</div>
+    </aside>
+
+    <main id="map" aria-label="Map of vehicles in Boston"></main>
+
+    <button type="button" id="route-chip" hidden>
+        <span>Only route <strong id="route-chip-id"></strong></span>
+        <span class="chip-action">Show all</span>
+    </button>
+
+    <dialog id="info-panel" aria-labelledby="info-title">
+        <div class="dialog-body">
+            <div class="dialog-heading">
+                <h2 id="info-title">What are you looking at?</h2>
+                <button type="button" id="info-close" class="icon-button" aria-label="Close">
+                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg>
+                </button>
+            </div>
+            <p>Every MBTA bus, subway and commuter rail vehicle that reached or left a stop in the last 3 minutes, compared with its timetable. The map updates every 30 seconds.</p>
+
+            <h3>Reading the map</h3>
+            <p>Small grey dots are on time. Markers grow and darken with the delay, and past 5 minutes they show the minutes late. Blue diamonds are running early.</p>
+            <p>A ring marks a <strong>bunched pair</strong>: two vehicles on the same route and direction that stayed within 100 meters of each other. Riders behind them wait longer. If one of the two has not reached a stop in the last 3 minutes, its position is unknown and only one ring appears.</p>
+
+            <h3>What is missing</h3>
+            <p>Vehicles between stops for more than 3 minutes, and trips that are not in the published timetable. Differences over 30 minutes are discarded because they are usually matching errors.</p>
+
+            <h3>How the data gets here</h3>
+            <ol class="pipeline">
+                <li><strong>MBTA feed</strong> raw GTFS-Realtime positions</li>
+                <li><strong>Ingestion</strong> decodes and validates, TypeScript</li>
+                <li><strong>Kafka</strong> carries every position</li>
+                <li><strong>Analytics</strong> matches stops to the timetable, Python</li>
+                <li><strong>MongoDB and PostgreSQL</strong> live state and hourly history</li>
+                <li><strong>This map</strong> reads a public API</li>
+            </ol>
+            <p><a href="https://github.com/EderGtz/GTFS-Realtime-Stream-Engine">Source code and documentation on GitHub</a></p>
         </div>
-    </div>
-    <button id="info-toggle" title="What is this?">?</button>
-    <div id="info-panel">
-        <h3>What are you looking at?</h3>
-        <p>This map shows <strong>MBTA bus positions</strong>
-        across Boston, refreshed every 30 seconds.</p>
+    </dialog>
 
-        <p><strong>Colored markers</strong> are buses running ahead or behind
-        schedule. Green means on time. Red means very late. The marker
-        grows with severity.</p>
-
-        <p><strong>Purple pairs</strong> are <em>bunching events</em> — two
-        buses on the same route that are too close together (within 100m),
-        which means service gaps for riders behind them.
-        <span style="font-size: 11px; color: #888;">*</span></p>
-
-        <p style="margin-top: 2px; font-size: 11px; color: #888;">
-            * A bunching event may show only one purple marker instead of
-            two. This happens because vehicle positions are currently
-            derived from the deviation list: if a bunched bus is running
-            on time (no deviation), its position isn't available to draw
-            the marker. The underlying detection still works correctly.
-        </p>
-
-        <p style="margin-top: 8px; font-size: 12px; color: #666;">
-            <strong style="color: #444;">What the numbers mean:</strong><br>
-            The stats panel (top-right) shows deviation and bunching counts.
-            These are <em>not</em> instantaneous. They represent
-            events that occurred in the last 3 minutes. For example,
-            400 deviations means 400 bus arrivals were ahead or behind
-            schedule in that window, not that 400 buses are late right now.
-            Some of those buses may already be back on time.
-        </p>
-
-        <p style="margin-top: 8px; padding-top: 8px; border-top: 1px solid #eee; font-size: 12px; color: #666;">
-            <strong style="color: #444;">How the data gets here:</strong><br>
-            <span class="flow-step">MBTA feed</span>
-            <span class="flow-arrow">&rarr;</span>
-            <span class="flow-step">Ingestion</span>
-            <span class="flow-arrow">&rarr;</span>
-            <span class="flow-step">Kafka</span>
-            <span class="flow-arrow">&rarr;</span>
-            <span class="flow-step">Analytics</span>
-            <span class="flow-arrow">&rarr;</span>
-            <span class="flow-step">MongoDB</span>
-            <span class="flow-arrow">&rarr;</span>
-            <span class="flow-step">This map</span>
-        </p>
-    </div>
-    <div id="stats">Loading...</div>
     <script type="module" src="/dist/map.js"></script>
 </body>
 </html>

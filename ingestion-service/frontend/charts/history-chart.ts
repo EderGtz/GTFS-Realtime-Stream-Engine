@@ -20,7 +20,8 @@ import { Chart } from 'chart.js';
 import 'chart.js/auto';
 
 import type { HourlyDataPoint } from '../../src/api/types.js';
-import { formatPct, formatSeconds, formatSignedSeconds } from '../lib/format.js';
+import { formatPct, formatSeconds } from '../lib/format.js';
+import { cssToken, prefersReducedMotion } from '../lib/theme.js';
 import type { ChartConfiguration, TooltipItem } from 'chart.js';
 
 // ── Bucketing ────────────────────────────────────────────────────────────
@@ -315,26 +316,85 @@ function serviceNote(b: Bucket, bucketHours: number): string {
 
 // ── Drawing ──────────────────────────────────────────────────────────────
 
+/** Most day labels that fit side by side in the sidebar. */
+const MAX_DAY_LABELS = 5;
+
+interface ChartTheme {
+    line: string;
+    band: string;
+    grid: string;
+    text: string;
+    fontFamily: string;
+}
+
+function chartTheme(): ChartTheme {
+    return {
+        line: cssToken('--chart-line'),
+        band: cssToken('--chart-band'),
+        grid: cssToken('--rule'),
+        text: cssToken('--ink-soft'),
+        fontFamily: cssToken('--font'),
+    };
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+
+interface HourSlot {
+    hour: string;
+    /** Null when the pipeline stored no row: no service in that hour. */
+    point: HourlyDataPoint | null;
+}
+
+/**
+ * One slot per hour from the first to the last point. The API omits hours
+ * without service, and drawing only the rows would join both sides of the gap.
+ */
+function hourlySlots(points: HourlyDataPoint[]): HourSlot[] {
+    const byTime = new Map(points.map((point) => [new Date(point.hour).getTime(), point]));
+    const times = [...byTime.keys()];
+    const last = Math.max(...times);
+    const slots: HourSlot[] = [];
+    for (let time = Math.min(...times); time <= last; time += HOUR_MS) {
+        slots.push({ hour: new Date(time).toISOString(), point: byTime.get(time) ?? null });
+    }
+    return slots;
+}
+
+/** Label every Nth day so the axis never overlaps its own dates. */
+function dayLabelStep(buckets: Bucket[]): number {
+    const days = buckets.filter((bucket) => bucket.label).length;
+    return Math.max(1, Math.ceil(days / MAX_DAY_LABELS));
+}
+
+function dayTickLabel(buckets: Bucket[], index: number, step: number): string {
+    const label = buckets[index]?.label ?? '';
+    if (!label) return '';
+    const dayNumber = buckets.slice(0, index).filter((bucket) => bucket.label).length;
+    return dayNumber % step === 0 ? label : '';
+}
+
 /**
  * 1-day view: today's chart (one point per hour, filled line) with the
  * per-hour tooltip. Only change vs the original: no-service hours (which
  * the API stores as on_time_pct = 0) render as gaps, not false dips.
  */
 function drawHourly(canvas: HTMLCanvasElement, points: HourlyDataPoint[]): { destroy(): void } {
+    const theme = chartTheme();
+    const slots = hourlySlots(points);
     const config: ChartConfiguration<'line'> = {
         type: 'line',
         data: {
-            labels: points.map((p) => formatHourLabel(p.hour)),
+            labels: slots.map((slot) => formatHourLabel(slot.hour)),
             datasets: [{
                 label: 'On-time %',
-                data: points.map((p) => (p.vehicle_count > 0 ? p.on_time_pct : null)),
-                borderColor: '#3498db',
-                backgroundColor: 'rgba(52, 152, 219, 0.1)',
+                data: slots.map(({ point }) => (point && point.vehicle_count > 0 ? point.on_time_pct : null)),
+                borderColor: theme.line,
+                backgroundColor: theme.band,
                 fill: true,
                 tension: 0.3,
                 pointRadius: 2,
                 pointHoverRadius: 5,
-                pointBackgroundColor: '#3498db',
+                pointBackgroundColor: theme.line,
                 borderWidth: 2,
                 spanGaps: false,
             }],
@@ -342,6 +402,7 @@ function drawHourly(canvas: HTMLCanvasElement, points: HourlyDataPoint[]): { des
         options: {
             responsive: true,
             maintainAspectRatio: false,
+            animation: prefersReducedMotion() ? false : { duration: 250 },
             interaction: {
                 mode: 'index',
                 intersect: false,
@@ -351,7 +412,7 @@ function drawHourly(canvas: HTMLCanvasElement, points: HourlyDataPoint[]): { des
                 tooltip: {
                     callbacks: {
                         label: function (ctx: TooltipItem<'line'>) {
-                            const p = points[ctx.dataIndex];
+                            const p = slots[ctx.dataIndex]?.point;
                             if (!p) return '';
                             return [
                                 'On-time: ' + p.on_time_pct + '%',
@@ -368,8 +429,14 @@ function drawHourly(canvas: HTMLCanvasElement, points: HourlyDataPoint[]): { des
                 x: {
                     ticks: {
                         maxTicksLimit: 6,
-                        font: { size: 10 },
-                        color: '#999',
+                        maxRotation: 0,
+                        // The full label with the date stays in the tooltip.
+                        callback: function (_v: string | number, i: number) {
+                            const slot = slots[i];
+                            return slot ? new Date(slot.hour).toLocaleString('en-US', { hour: 'numeric' }) : '';
+                        },
+                        font: { size: 11, family: theme.fontFamily },
+                        color: theme.text,
                     },
                     grid: { display: false },
                 },
@@ -378,11 +445,11 @@ function drawHourly(canvas: HTMLCanvasElement, points: HourlyDataPoint[]): { des
                     max: 100,
                     ticks: {
                         stepSize: 25,
-                        font: { size: 10 },
-                        color: '#999',
+                        font: { size: 11, family: theme.fontFamily },
+                        color: theme.text,
                         callback: function (v: string | number) { return v + '%'; },
                     },
-                    grid: { color: '#f0f0f0' },
+                    grid: { color: theme.grid },
                 },
             },
         },
@@ -399,6 +466,8 @@ function drawBuckets(
     buckets: Bucket[],
     bucketHours: number,
 ): { destroy(): void } {
+    const theme = chartTheme();
+    const labelStep = dayLabelStep(buckets);
     // Mixed chart (floating bar + line) — Chart.js types a mixed config
     // under the union of the two chart types.
     const config: ChartConfiguration<'bar' | 'line'> = {
@@ -419,7 +488,7 @@ function drawBuckets(
                             ? [b.min_on_time, b.max_on_time]
                             : null
                     ),
-                    backgroundColor: 'rgba(52, 152, 219, 0.15)',
+                    backgroundColor: theme.band,
                     borderWidth: 0,
                     barThickness: 6,
                     order: 1, // draw behind the trend line
@@ -428,12 +497,12 @@ function drawBuckets(
                     type: 'line',
                     label: 'On-time %',
                     data: buckets.map((b) => b.weighted_on_time),
-                    borderColor: '#3498db',
+                    borderColor: theme.line,
                     borderWidth: 2,
                     tension: 0.3,
                     pointRadius: buckets.length > 40 ? 0 : 2,
                     pointHoverRadius: 5,
-                    pointBackgroundColor: '#3498db',
+                    pointBackgroundColor: theme.line,
                     spanGaps: false, // no-service buckets stay gaps
                     fill: false,
                     order: 0,
@@ -443,6 +512,7 @@ function drawBuckets(
         options: {
             responsive: true,
             maintainAspectRatio: false,
+            animation: prefersReducedMotion() ? false : { duration: 250 },
             interaction: {
                 mode: 'index',
                 intersect: false,
@@ -468,10 +538,12 @@ function drawBuckets(
                             return [
                                 'On-time: ' + formatPct(b.weighted_on_time ?? 0) + '%   (range ' +
                                     formatPct(b.min_on_time ?? 0) + '\u2013' + formatPct(b.max_on_time ?? 0) + '%)',
-                                'Avg dev: ' + formatSignedSeconds(b.weighted_avg_dev ?? 0) +
+                                'Avg dev: ' + formatSeconds(b.weighted_avg_dev ?? 0) +
                                     '   P95: ' + formatSeconds(b.p95_max ?? 0) +
                                     (b.hours > 1 ? ' (worst hour)' : ''),
-                                'Vehicles: ' + b.vehicle_total.toLocaleString() +
+                                // Hourly counts repeat the same vehicles, so
+                                // only their average means anything.
+                                'Vehicles: ' + Math.round(b.vehicle_total / Math.max(1, b.hours)) + ' per hour' +
                                     '   Bunching: ' + b.bunching_total,
                             ];
                         },
@@ -486,11 +558,10 @@ function drawBuckets(
                         // '' for mid-day buckets renders nothing, so the
                         // axis reads as one label per day.
                         callback: function (_v: string | number, i: number) {
-                            const b = buckets[i];
-                            return b ? b.label : '';
+                            return dayTickLabel(buckets, i, labelStep);
                         },
-                        font: { size: 10 },
-                        color: '#999',
+                        font: { size: 11, family: theme.fontFamily },
+                        color: theme.text,
                     },
                     grid: {
                         display: true,
@@ -506,7 +577,7 @@ function drawBuckets(
                                 ? ctx.index
                                 : (tick ? tick.index : undefined);
                             const b = typeof idx === 'number' ? buckets[idx] : undefined;
-                            return (b && b.label) ? '#e8e8e8' : 'rgba(0,0,0,0)';
+                            return (b && b.label) ? theme.grid : 'transparent';
                         },
                     },
                 },
@@ -515,11 +586,11 @@ function drawBuckets(
                     max: 100,
                     ticks: {
                         stepSize: 25,
-                        font: { size: 10 },
-                        color: '#999',
+                        font: { size: 11, family: theme.fontFamily },
+                        color: theme.text,
                         callback: function (v: string | number) { return v + '%'; },
                     },
-                    grid: { color: '#f0f0f0' },
+                    grid: { color: theme.grid },
                 },
             },
         },

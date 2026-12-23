@@ -3,10 +3,7 @@
  * (src/public/dist/map.js) which map.html loads as
  * `<script type="module" src="/dist/map.js">`.
  *
- * File dynamic:
- *   - Leaflet map + tile layer + the two overlay layers
- *   - 30s refresh loop (fetch live data -> rebuild markers -> stats)
- *
+ * Wires the map, the sidebar panels and the 30 s refresh loop together.
  */
 import * as L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -16,53 +13,140 @@ import {
     MAP_CENTER,
     MAP_ZOOM,
     buildVehiclePositions,
-    updateDelayMarkers,
+    focusPopup,
+    getVehicleMarker,
+    routePositions,
     updateBunchingMarkers,
-    updateStats,
-    handleRefreshError,
-    startAgeTimer,
-    applyRouteFilter,
+    updateDelayMarkers,
 } from './map-logic.js';
-import { fetchLiveData } from './lib/api.js';
+import { fetchLiveData, fetchPipelineStatus } from './lib/api.js';
+import { prefersReducedMotion } from './lib/theme.js';
+import {
+    currentFreshness,
+    dataAgeMs,
+    markDataReceived,
+    markOffline,
+    startFreshnessTimer,
+} from './panels/freshness.js';
 import { initInfoToggle } from './panels/info-toggle.js';
+import { renderLoadError, renderOverview } from './panels/overview.js';
 import { initRouteSearch } from './panels/route-search.js';
+import { initSheet, setSheetExpanded } from './panels/sheet.js';
 
-// Map initialization
+const NARROW_SCREEN = '(max-width: 760px)';
+const VEHICLE_ZOOM = 16;
+const ROUTE_MAX_ZOOM = 14;
+const ROUTE_PADDING_PX = 48;
 
-const map = L.map('map').setView(MAP_CENTER, MAP_ZOOM);
+const narrowScreen = window.matchMedia(NARROW_SCREEN);
+const animate = !prefersReducedMotion();
+
+/** Narrow maps start one step out so greater Boston still fits. */
+function homeZoom(): number {
+    return narrowScreen.matches ? MAP_ZOOM - 1 : MAP_ZOOM;
+}
+
+const map = L.map('map', {
+    zoomControl: false,
+    attributionControl: false,
+    zoomAnimation: animate,
+    fadeAnimation: animate,
+    markerZoomAnimation: animate,
+}).setView(MAP_CENTER, homeZoom());
+
+const attribution = L.control.attribution({ prefix: false }).addTo(map);
+const zoom = L.control.zoom().addTo(map);
+
+/**
+ * The expanded sheet covers the bottom of a narrow map, and the tile policy
+ * forbids hiding the attribution under the interface.
+ */
+function placeControls(): void {
+    attribution.setPosition(narrowScreen.matches ? 'topright' : 'bottomright');
+    zoom.setPosition(narrowScreen.matches ? 'bottomleft' : 'topright');
+}
+placeControls();
+narrowScreen.addEventListener('change', placeControls);
 
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    attribution: '&copy; OpenStreetMap contributors',
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     maxZoom: 19,
 }).addTo(map);
 
-const delayLayer = L.layerGroup().addTo(map);
+const vehicleLayer = L.layerGroup().addTo(map);
 const bunchingLayer = L.layerGroup().addTo(map);
+
+initInfoToggle();
+initSheet();
+const routeView = initRouteSearch({
+    onOpen(routeId) {
+        map.closePopup();
+        const positions = routePositions(routeId);
+        if (positions.length === 0) return;
+        map.fitBounds(L.latLngBounds(positions), {
+            padding: [ROUTE_PADDING_PX, ROUTE_PADDING_PX],
+            maxZoom: ROUTE_MAX_ZOOM,
+            animate,
+        });
+    },
+    onClose() {
+        map.setView(MAP_CENTER, homeZoom(), { animate });
+    },
+});
+
+function focusVehicle(vehicleId: string, showPopup: boolean): void {
+    const marker = getVehicleMarker(vehicleId);
+    if (!marker) return;
+    setSheetExpanded(false);
+    map.setView(marker.getLatLng(), Math.max(map.getZoom(), VEHICLE_ZOOM), { animate });
+    if (!showPopup) {
+        map.getContainer().focus({ preventScroll: true });
+        return;
+    }
+    marker.openPopup();
+    focusPopup();
+}
+
+// Popups and lists are rewritten on every refresh, so their buttons are
+// handled here once instead of being rewired each time.
+document.addEventListener('click', (event) => {
+    if (!(event.target instanceof Element)) return;
+    const routeId = event.target.closest<HTMLElement>('[data-open-route]')?.dataset['openRoute'];
+    if (routeId) {
+        setSheetExpanded(true);
+        void routeView.open(routeId);
+        return;
+    }
+    const item = event.target.closest<HTMLElement>('[data-focus-vehicle]');
+    const vehicleId = item?.dataset['focusVehicle'];
+    // For a pair, a popup on one vehicle would cover the other.
+    if (item && vehicleId) focusVehicle(vehicleId, item.dataset['focusPair'] === undefined);
+});
+
+let hasLoaded = false;
 
 async function refresh(): Promise<void> {
     try {
-        const data = await fetchLiveData();
+        const [live, pipeline] = await Promise.all([
+            fetchLiveData(),
+            // Optional: without it, freshness falls back to the newest event.
+            fetchPipelineStatus().catch(() => null),
+        ]);
+        const { uniqueDelays, positions } = buildVehiclePositions(live.delays);
 
-        const { uniqueDelays, positions } =
-            buildVehiclePositions(data.delays);
-
-        updateDelayMarkers(uniqueDelays, delayLayer);
-
-        updateBunchingMarkers(data.bunching, positions, bunchingLayer);
-
-        applyRouteFilter();
-
-        updateStats(uniqueDelays, data.meta.bunching_count);
-
+        updateDelayMarkers(uniqueDelays, vehicleLayer);
+        updateBunchingMarkers(live.bunching, positions, bunchingLayer);
+        markDataReceived(dataAgeMs(live, pipeline));
+        renderOverview(uniqueDelays, live.bunching, new Set(positions.keys()), currentFreshness().state);
+        hasLoaded = true;
+        void routeView.refresh();
     } catch (err) {
-        handleRefreshError(err);
+        console.error('Failed to refresh:', err);
+        markOffline();
+        if (!hasLoaded) renderLoadError();
     }
 }
 
-// Wire the panels, then start the data loop
-initInfoToggle();
-initRouteSearch();
-
-startAgeTimer();
+startFreshnessTimer();
 void refresh();
 setInterval(() => { void refresh(); }, REFRESH_INTERVAL_MS);

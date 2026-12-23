@@ -167,6 +167,20 @@ describe('drawChart — 1 day (hourly view, regression)', () => {
         expect(config.data.datasets[0].spanGaps).toBe(false);
     });
 
+    test('leaves a gap for hours the API omits', async () => {
+        const drawChart = await loadChart();
+        const pts = [
+            point(2026, 5, 2, 1, { on_time_pct: 75, vehicle_count: 20 }),
+            point(2026, 5, 2, 4, { on_time_pct: 90, vehicle_count: 20 }),
+        ];
+        drawChart('test-canvas', pts, 1);
+        const config = mockChartConstructor.mock.calls[0][1];
+        expect(config.data.datasets[0].data).toEqual([75, null, null, 90]);
+        expect(config.data.labels).toHaveLength(4);
+        expect(config.options.plugins.tooltip.callbacks.label({ dataIndex: 1 })).toBe('');
+        expect(config.options.plugins.tooltip.callbacks.label({ dataIndex: 3 })).toContain('Vehicles: 20');
+    });
+
     test('keeps a genuine 0% (vehicles in service, all late)', async () => {
         const drawChart = await loadChart();
         const pts = [
@@ -432,6 +446,20 @@ describe('drawChart — bucketed view (3/7/14 days)', () => {
         expect(ticks.callback(0, 8)).toMatch(/^[A-Za-z]{3} \d{1,2}$/);
     });
 
+    test('skips day labels on long ranges so they never overlap', async () => {
+        const drawChart = await loadChart();
+        for (const days of [7, 14]) {
+            mockChartConstructor.mockClear();
+            drawChart('test-canvas', makeDays(days), days);
+            const config = mockChartConstructor.mock.calls[0][1];
+            const labels = config.data.labels
+                .map((_: string, i: number) => config.options.scales.x.ticks.callback(0, i))
+                .filter(Boolean);
+            expect(labels.length).toBeGreaterThan(1);
+            expect(labels.length).toBeLessThanOrEqual(5);
+        }
+    });
+
     test('drawn point counts stay small in every range', async () => {
         const drawChart = await loadChart();
         for (const days of [3, 7, 14]) {
@@ -461,6 +489,8 @@ describe('drawChart — bucketed view (3/7/14 days)', () => {
         expect(lines[1]).toMatch(/^Avg dev: /);
         expect(lines[1]).toContain('P95:');
         expect(lines[2]).toMatch(/^Vehicles: .*Bunching: /);
+        // Bucket 2 has 11, 12 and 13 vehicles: the same ones, not 36.
+        expect(label({ dataIndex: 2 })[2]).toContain('Vehicles: 12 per hour');
 
         // Fully served bucket reads "all hours in service"
         expect(title([{ dataIndex: 3 }])).toContain('all hours in service');

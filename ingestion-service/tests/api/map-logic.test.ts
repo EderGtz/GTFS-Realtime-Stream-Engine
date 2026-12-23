@@ -21,14 +21,18 @@ function createLayerMock() {
 }
 
 function createMarkerMock() {
-    const m = {
+    const element = document.createElement('div');
+    return {
         setLatLng: vi.fn().mockReturnThis(),
-        setStyle: vi.fn().mockReturnThis(),
+        setLatLngs: vi.fn().mockReturnThis(),
+        setIcon: vi.fn().mockReturnThis(),
+        setZIndexOffset: vi.fn().mockReturnThis(),
         setPopupContent: vi.fn().mockReturnThis(),
         bindPopup: vi.fn().mockReturnThis(),
         addTo: vi.fn().mockReturnThis(),
+        getElement: () => element,
+        element,
     };
-    return m;
 }
 
 // map-logic.ts imports Leaflet from npm (bundled by esbuild), so the mock
@@ -39,16 +43,9 @@ function createMarkerMock() {
 const { L } = vi.hoisted(() => {
     // Minimal Leaflet module — just enough for the functions under test.
     const L = {
-        circleMarker: vi.fn(() => createMarkerMock()),
-        polyline: vi.fn(() => {
-            const m = createMarkerMock();
-            m.setLatLng = vi.fn().mockReturnThis();
-            // Give it a prototype chain so instanceof L.Polyline works
-            Object.setPrototypeOf(m, L.Polyline.prototype);
-            return m;
-        }),
-        Polyline: class Polyline {},
-        Polygon: class Polygon {},
+        marker: vi.fn(() => createMarkerMock()),
+        polyline: vi.fn(() => createMarkerMock()),
+        divIcon: vi.fn((options) => options),
     };
     return { L };
 });
@@ -65,38 +62,23 @@ beforeEach(() => {
 
 const mod = await import('../../frontend/map-logic.ts');
 const { fetchLiveData } = await import('../../frontend/lib/api.ts');
-const { formatAge } = await import('../../frontend/lib/format.ts');
+const { escapeHtml, formatAge, formatSeconds } = await import('../../frontend/lib/format.ts');
+const { SEVERITIES, deviationLabel, markerText, severityOf } = await import('../../frontend/lib/severity.ts');
 
 const {
-    deviationColor,
-    deviationLabel,
     formatPopup,
     formatBunchingPopup,
     delayMarkerKey,
     bunchingKey,
     buildVehiclePositions,
-    createDelayMarker,
-    updateDelayMarker,
     updateDelayMarkers,
-    evictStaleDelays,
-    createBunchingEvent,
-    updateBunchingEvent,
     updateBunchingMarkers,
-    evictStaleBunching,
-    updateStats,
-    handleRefreshError,
-    updateAgeIndicator,
+    filterByRoute,
+    getActiveRouteFilter,
     resetState,
-    getLastRefreshTime,
-    setLastRefreshTime,
     delayCache,
     bunchingCache,
     GRACE_REFRESHES,
-    STALE_OPACITY,
-    BUNCHING_COLOR,
-    BUNCHING_BORDER_COLOR,
-    STALE_WARN_MS,
-    STALE_ERROR_MS,
 } = mod;
 
 // ── Fixtures ──────────────────────────────────────────────────────────
@@ -132,46 +114,71 @@ function makeBunching(overrides = {}) {
 // Deviation helpers
 // ═══════════════════════════════════════════════════════════════════════
 
-describe('deviationColor', () => {
-    test('returns early color for < -120s', () => {
-        expect(deviationColor(-300)).toBe('#3498db');
+describe('severityOf', () => {
+    test('uses the same 3-minute limit as the API and the hourly history', () => {
+        expect(severityOf(-181)).toBe('early');
+        expect(severityOf(-180)).toBe('on-time');
+        expect(severityOf(0)).toBe('on-time');
+        expect(severityOf(180)).toBe('on-time');
+        expect(severityOf(181)).toBe('slight');
     });
 
-    test('returns on-time color for -120 to 120s', () => {
-        expect(deviationColor(-120)).toBe('#2ecc71');
-        expect(deviationColor(0)).toBe('#2ecc71');
-        expect(deviationColor(120)).toBe('#2ecc71');
+    test('separates slight, late and very late at 5 and 10 minutes', () => {
+        expect(severityOf(300)).toBe('slight');
+        expect(severityOf(301)).toBe('late');
+        expect(severityOf(600)).toBe('late');
+        expect(severityOf(601)).toBe('very-late');
     });
 
-    test('returns slightly late color for 121-300s', () => {
-        expect(deviationColor(121)).toBe('#f1c40f');
-        expect(deviationColor(300)).toBe('#f1c40f');
-    });
-
-    test('returns late color for 301-600s', () => {
-        expect(deviationColor(301)).toBe('#e67e22');
-        expect(deviationColor(600)).toBe('#e67e22');
-    });
-
-    test('returns very late color for > 600s', () => {
-        expect(deviationColor(601)).toBe('#e74c3c');
-        expect(deviationColor(1200)).toBe('#e74c3c');
+    test('ranks severities from worst to best', () => {
+        const ranks = SEVERITIES.map((severity) => severity.rank);
+        expect(ranks).toEqual([...ranks].sort((a, b) => b - a));
     });
 });
 
 describe('deviationLabel', () => {
-    test('on time for ±2 min', () => {
+    test('says on time within 3 minutes either way', () => {
         expect(deviationLabel(0)).toBe('on time');
-        expect(deviationLabel(60)).toBe('on time');
-        expect(deviationLabel(-120)).toBe('on time');
+        expect(deviationLabel(180)).toBe('on time');
+        expect(deviationLabel(-180)).toBe('on time');
     });
 
-    test('early for < -2 min', () => {
-        expect(deviationLabel(-180)).toBe('3 min early');
-    });
-
-    test('late for > 2 min', () => {
+    test('says how early or late beyond that', () => {
+        expect(deviationLabel(-240)).toBe('4 min early');
         expect(deviationLabel(300)).toBe('5 min late');
+    });
+
+    test('counts completed minutes so the text never leaves its band', () => {
+        expect(deviationLabel(580)).toBe('9 min late');
+        expect(deviationLabel(601)).toBe('10 min late');
+    });
+});
+
+describe('markerText', () => {
+    test('prints the minutes only for serious delays', () => {
+        expect(markerText(301)).toBe('5');
+        expect(markerText(900)).toBe('15');
+        expect(markerText(300)).toBe('');
+        expect(markerText(0)).toBe('');
+        expect(markerText(-900)).toBe('');
+    });
+});
+
+describe('formatSeconds', () => {
+    test('carries rounded seconds into the minutes', () => {
+        expect(formatSeconds(119.6)).toBe('2m');
+        expect(formatSeconds(59.7)).toBe('1m');
+    });
+
+    test('formats the absolute value', () => {
+        expect(formatSeconds(-90)).toBe('1m 30s');
+        expect(formatSeconds(0)).toBe('0s');
+    });
+});
+
+describe('escapeHtml', () => {
+    test('escapes markup and both kinds of quotes', () => {
+        expect(escapeHtml(`<a b="c" d='e'>&`)).toBe('&lt;a b=&quot;c&quot; d=&#39;e&#39;&gt;&amp;');
     });
 });
 
@@ -194,6 +201,10 @@ describe('formatAge', () => {
 
     test('exact minute', () => {
         expect(formatAge(120_000)).toBe('2m 0s');
+    });
+
+    test('hours and minutes', () => {
+        expect(formatAge(4_000_000)).toBe('1h 6m');
     });
 });
 
@@ -231,16 +242,37 @@ describe('formatPopup', () => {
         const html = formatPopup(makeDelay({ route_long_name: undefined }));
         expect(html).toContain('Red');
     });
+
+    test('escapes every value that comes from the feed', () => {
+        const attack = '<img src=x onerror=alert(1)>';
+        const html = formatPopup(makeDelay({
+            vehicle_id: attack, trip_id: attack, route_id: attack, route_long_name: attack,
+        }));
+        expect(html).not.toContain('<img');
+        expect(html).toContain('&lt;img');
+    });
+
+    test('says ahead of or behind schedule', () => {
+        expect(formatPopup(makeDelay({ deviation_seconds: -240 }))).toContain('4m ahead of schedule');
+        expect(formatPopup(makeDelay({ deviation_seconds: 240 }))).toContain('4m behind schedule');
+    });
 });
 
 describe('formatBunchingPopup', () => {
     test('includes route, vehicles, distance, duration', () => {
         const html = formatBunchingPopup(makeBunching());
-        expect(html).toContain('Red Line');
+        expect(html).toContain('route Red');
         expect(html).toContain('bus-101');
         expect(html).toContain('bus-202');
         expect(html).toContain('13 m');  // Math.round(12.5) = 13
-        expect(html).toContain('Bunching event');
+        expect(html).toContain('2m 40s');
+        expect(html).toContain('Bunched pair');
+    });
+
+    test('escapes route and vehicle IDs', () => {
+        const html = formatBunchingPopup(makeBunching({ route_id: '<b>', vehicle_a: '<i>' }));
+        expect(html).not.toContain('<b>');
+        expect(html).not.toContain('<i>');
     });
 });
 
@@ -290,383 +322,195 @@ describe('buildVehiclePositions', () => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════
-// Delay marker CRUD
+// Vehicle markers
 // ═══════════════════════════════════════════════════════════════════════
-
-describe('createDelayMarker', () => {
-    test('creates a circle marker with correct style and adds to layer', () => {
-        const layer = createLayerMock();
-        const result = createDelayMarker(
-            makeDelay(), [42.36, -71.05], '#2ecc71', '<b>popup</b>', layer
-        );
-
-        expect(L.circleMarker).toHaveBeenCalledWith([42.36, -71.05], {
-            radius: 6,
-            fillColor: '#2ecc71',
-            color: '#333',
-            weight: 1,
-            fillOpacity: 0.85,
-        });
-        expect(result.marker.bindPopup).toHaveBeenCalledWith('<b>popup</b>');
-        expect(result.marker.addTo).toHaveBeenCalledWith(layer);
-        expect(result.misses).toBe(0);
-    });
-});
-
-describe('updateDelayMarker', () => {
-    test('updates position, color, popup, and resets misses', () => {
-        const marker = createMarkerMock();
-        const entry = { marker, misses: 3 };
-
-        updateDelayMarker(entry, [42.36, -71.05], '#e74c3c', '<b>new</b>');
-
-        expect(marker.setLatLng).toHaveBeenCalledWith([42.36, -71.05]);
-        expect(marker.setPopupContent).toHaveBeenCalledWith('<b>new</b>');
-        expect(entry.misses).toBe(0);
-    });
-});
-
-describe('evictStaleDelays', () => {
-    beforeEach(() => resetState());
-
-    test('dims unseen markers on first miss', () => {
-        const marker = createMarkerMock();
-        delayCache.set('bus-101', { marker, misses: 0 });
-
-        evictStaleDelays(new Set(), createLayerMock());
-
-        expect(marker.setStyle).toHaveBeenCalledWith({
-            fillOpacity: STALE_OPACITY,
-            opacity: 0.4,
-        });
-        expect(delayCache.has('bus-101')).toBe(true);
-    });
-
-    test('removes markers after GRACE_REFRESHES misses', () => {
-        const layer = createLayerMock();
-        const marker = createMarkerMock();
-        delayCache.set('bus-101', { marker, misses: GRACE_REFRESHES - 1 });
-
-        evictStaleDelays(new Set(), layer);
-
-        expect(layer.removeLayer).toHaveBeenCalledWith(marker);
-        expect(delayCache.has('bus-101')).toBe(false);
-    });
-
-    test('seen markers are not affected', () => {
-        const marker = createMarkerMock();
-        delayCache.set('bus-101', { marker, misses: 0 });
-
-        evictStaleDelays(new Set(['bus-101']), createLayerMock());
-
-        expect(marker.setStyle).not.toHaveBeenCalled();
-    });
-});
 
 describe('updateDelayMarkers', () => {
     beforeEach(() => resetState());
 
-    test('creates new markers and returns seen set', () => {
-        const layer = createLayerMock();
+    test('creates new markers and returns the vehicles seen', () => {
         const seen = updateDelayMarkers(
             [makeDelay(), makeDelay({ vehicle_id: 'bus-202' })],
-            layer
+            createLayerMock(),
         );
-
         expect(seen).toEqual(new Set(['bus-101', 'bus-202']));
         expect(delayCache.size).toBe(2);
     });
 
-    test('updates existing markers on subsequent calls', () => {
+    test('draws severity as class and text, and stacks the worst on top', () => {
         const layer = createLayerMock();
-        updateDelayMarkers([makeDelay()], layer);
+        updateDelayMarkers([
+            makeDelay(),
+            makeDelay({ vehicle_id: 'bus-202', deviation_seconds: 720 }),
+        ], layer);
 
-        const cached = delayCache.get('bus-101');
-        const originalMarker = cached.marker;
-
-        // Second call with different deviation → should update, not create
-        updateDelayMarkers(
-            [makeDelay({ deviation_seconds: 600 })],
-            layer
-        );
-
-        expect(delayCache.size).toBe(1);
-        expect(delayCache.get('bus-101').marker).toBe(originalMarker);
-        expect(originalMarker.setLatLng).toHaveBeenCalled();
+        const [onTime, veryLate] = L.marker.mock.calls.map(([, options]) => options);
+        expect(onTime.icon.className).toContain('vehicle--on-time');
+        expect(veryLate.icon.className).toContain('vehicle--very-late');
+        expect(veryLate.icon.html).toContain('12');
+        expect(veryLate.zIndexOffset).toBeGreaterThan(onTime.zIndexOffset);
+        expect(L.marker.mock.results[0].value.addTo).toHaveBeenCalledWith(layer);
     });
 
-    test('evicts markers that disappear', () => {
+    test('skips vehicles without a location', () => {
+        const seen = updateDelayMarkers([makeDelay({ location: null })], createLayerMock());
+        expect(seen.size).toBe(0);
+        expect(L.marker).not.toHaveBeenCalled();
+    });
+
+    test('moves an existing marker and changes its icon only with its severity', () => {
         const layer = createLayerMock();
         updateDelayMarkers([makeDelay()], layer);
-        expect(delayCache.size).toBe(1);
+        const { marker } = delayCache.get('bus-101');
 
-        // Empty response — bus-101 disappears
-        updateDelayMarkers([], layer);
-        expect(delayCache.size).toBe(1); // still in grace period
+        updateDelayMarkers([makeDelay({ deviation_seconds: 90 })], layer);
+        expect(marker.setLatLng).toHaveBeenCalledWith([42.3601, -71.0589]);
+        expect(marker.setPopupContent).toHaveBeenCalled();
+        expect(marker.setIcon).not.toHaveBeenCalled();
+
+        updateDelayMarkers([makeDelay({ deviation_seconds: 700 })], layer);
+        expect(delayCache.get('bus-101').marker).toBe(marker);
+        expect(marker.setIcon).toHaveBeenCalledTimes(1);
+        expect(marker.setZIndexOffset).toHaveBeenCalledTimes(1);
+    });
+
+    test('leaves the popup alone while its content is the same', () => {
+        const layer = createLayerMock();
+        updateDelayMarkers([makeDelay({ deviation_seconds: 90 })], layer);
+        const { marker } = delayCache.get('bus-101');
+        updateDelayMarkers([makeDelay({ deviation_seconds: 95 })], layer);
+        updateDelayMarkers([makeDelay({ deviation_seconds: 95 })], layer);
+        expect(marker.setPopupContent).toHaveBeenCalledTimes(1);
+    });
+
+    test('fades a missing vehicle, then removes it after the grace period', () => {
+        const layer = createLayerMock();
+        updateDelayMarkers([makeDelay()], layer);
+        const { marker } = delayCache.get('bus-101');
+
+        for (let i = 1; i < GRACE_REFRESHES; i++) updateDelayMarkers([], layer);
+        expect(marker.element.classList.contains('is-stale')).toBe(true);
+        expect(delayCache.has('bus-101')).toBe(true);
 
         updateDelayMarkers([], layer);
-        expect(delayCache.size).toBe(0); // evicted
+        expect(layer.removeLayer).toHaveBeenCalledWith(marker);
+        expect(delayCache.has('bus-101')).toBe(false);
+    });
+
+    test('restores a vehicle that comes back within the grace period', () => {
+        const layer = createLayerMock();
+        updateDelayMarkers([makeDelay()], layer);
+        updateDelayMarkers([], layer);
+        updateDelayMarkers([makeDelay()], layer);
+
+        const entry = delayCache.get('bus-101');
+        expect(entry.misses).toBe(0);
+        expect(entry.marker.element.classList.contains('is-stale')).toBe(false);
     });
 });
 
 // ═══════════════════════════════════════════════════════════════════════
-// Bunching marker CRUD
+// Bunching markers
 // ═══════════════════════════════════════════════════════════════════════
-
-describe('createBunchingEvent', () => {
-    test('creates circle A, circle B, and line when both positions exist', () => {
-        const layer = createLayerMock();
-        const posA = [42.36, -71.05];
-        const posB = [42.35, -71.06];
-
-        const result = createBunchingEvent(
-            makeBunching(), posA, posB, '<b>popup</b>', layer
-        );
-
-        expect(result.markers).toHaveLength(3);
-        // Two circleMarkers for A and B
-        expect(L.circleMarker).toHaveBeenCalledTimes(2);
-        // One polyline connecting A and B
-        expect(L.polyline).toHaveBeenCalledWith(
-            [posA, posB],
-            expect.objectContaining({
-                color: BUNCHING_COLOR,
-                dashArray: '6, 8',
-            })
-        );
-        expect(result.misses).toBe(0);
-    });
-
-    test('skips line when only one position available', () => {
-        const layer = createLayerMock();
-        createBunchingEvent(
-            makeBunching(), [42.36, -71.05], undefined, '<b>p</b>', layer
-        );
-
-        // Only one circleMarker created
-        expect(L.circleMarker).toHaveBeenCalledTimes(1);
-        expect(L.polyline).not.toHaveBeenCalled();
-    });
-
-    test('creates nothing when both positions undefined', () => {
-        const layer = createLayerMock();
-        const result = createBunchingEvent(
-            makeBunching(), undefined, undefined, '<b>p</b>', layer
-        );
-
-        expect(result.markers).toEqual([null, null, null]);
-        expect(L.circleMarker).not.toHaveBeenCalled();
-        expect(L.polyline).not.toHaveBeenCalled();
-    });
-});
-
-describe('updateBunchingEvent', () => {
-    test('updates existing markers and resets misses', () => {
-        const circleA = createMarkerMock();
-        const circleB = createMarkerMock();
-        const line = createMarkerMock();
-        line.setLatLngs = vi.fn().mockReturnThis();
-
-        const entry = { markers: [circleA, circleB, line], misses: 2 };
-        const posA = [42.36, -71.05];
-        const posB = [42.35, -71.06];
-
-        updateBunchingEvent(entry, posA, posB, '<b>new</b>');
-
-        expect(circleA.setLatLng).toHaveBeenCalledWith(posA);
-        expect(circleB.setLatLng).toHaveBeenCalledWith(posB);
-        expect(line.setLatLngs).toHaveBeenCalledWith([posA, posB]);
-        expect(entry.misses).toBe(0);
-    });
-
-    test('skips null markers gracefully', () => {
-        const entry = { markers: [null, null, null], misses: 0 };
-        // Should not throw
-        updateBunchingEvent(entry, [42.36, -71.05], undefined, '<b>p</b>');
-        expect(entry.misses).toBe(0);
-    });
-});
-
-describe('evictStaleBunching', () => {
-    beforeEach(() => resetState());
-
-    test('dims unseen events on first miss', () => {
-        const circleA = createMarkerMock();
-        const entry = { markers: [circleA, null, null], misses: 0 };
-        bunchingCache.set('Red:A:B', entry);
-
-        evictStaleBunching(new Set(), createLayerMock());
-
-        expect(circleA.setStyle).toHaveBeenCalledWith({
-            fillOpacity: STALE_OPACITY,
-            opacity: 0.4,
-        });
-    });
-
-    test('dims polyline differently (opacity only, no fill)', () => {
-        // Create a polyline mock with the right prototype chain
-        const line = createMarkerMock();
-        Object.setPrototypeOf(line, L.Polyline.prototype);
-        const entry = { markers: [null, null, line], misses: 0 };
-        bunchingCache.set('Red:A:B', entry);
-
-        evictStaleBunching(new Set(), createLayerMock());
-
-        expect(line.setStyle).toHaveBeenCalledWith({ opacity: 0.25 });
-    });
-
-    test('removes events after GRACE_REFRESHES misses', () => {
-        const layer = createLayerMock();
-        const circleA = createMarkerMock();
-        const circleB = createMarkerMock();
-        const entry = {
-            markers: [circleA, circleB, null],
-            misses: GRACE_REFRESHES - 1,
-        };
-        bunchingCache.set('Red:A:B', entry);
-
-        evictStaleBunching(new Set(), layer);
-
-        expect(layer.removeLayer).toHaveBeenCalledTimes(2);
-        expect(bunchingCache.has('Red:A:B')).toBe(false);
-    });
-});
 
 describe('updateBunchingMarkers', () => {
+    const bothPositions = new Map([
+        ['bus-101', [42.36, -71.05]],
+        ['bus-202', [42.35, -71.06]],
+    ]);
+
     beforeEach(() => resetState());
 
-    test('creates new bunching events and returns seen set', () => {
-        const bunchingLayer = createLayerMock();
-        const positions = new Map([
-            ['bus-101', [42.36, -71.05]],
-            ['bus-202', [42.35, -71.06]],
-        ]);
-
-        const seen = updateBunchingMarkers(
-            [makeBunching()],
-            positions,
-            bunchingLayer
-        );
-
+    test('draws a ring per vehicle and a link between them', () => {
+        const seen = updateBunchingMarkers([makeBunching()], bothPositions, createLayerMock());
         expect(seen).toEqual(new Set(['Red:bus-101:bus-202']));
-        expect(bunchingCache.size).toBe(1);
+        expect(L.marker).toHaveBeenCalledTimes(2);
+        expect(L.polyline).toHaveBeenCalledWith(
+            [[42.36, -71.05], [42.35, -71.06]],
+            { className: 'bunching-link' },
+        );
     });
 
-    test('evicts bunching events that disappear', () => {
-        const bunchingLayer = createLayerMock();
-        const positions = new Map([
-            ['bus-101', [42.36, -71.05]],
-            ['bus-202', [42.35, -71.06]],
-        ]);
+    test('draws one ring and no link while one position is unknown', () => {
+        const onlyA = new Map([['bus-101', [42.36, -71.05]]]);
+        updateBunchingMarkers([makeBunching()], onlyA, createLayerMock());
+        expect(L.marker).toHaveBeenCalledTimes(1);
+        expect(L.polyline).not.toHaveBeenCalled();
+    });
 
-        updateBunchingMarkers([makeBunching()], positions, bunchingLayer);
-        expect(bunchingCache.size).toBe(1);
+    test('completes the pair when the missing position arrives later', () => {
+        const layer = createLayerMock();
+        updateBunchingMarkers([makeBunching()], new Map(), layer);
+        expect(bunchingCache.get('Red:bus-101:bus-202').markers).toEqual([null, null, null]);
 
-        // Empty response
-        updateBunchingMarkers([], positions, bunchingLayer);
-        expect(bunchingCache.size).toBe(1); // grace period
+        updateBunchingMarkers([makeBunching()], bothPositions, layer);
+        expect(bunchingCache.get('Red:bus-101:bus-202').markers).not.toContain(null);
+    });
 
-        updateBunchingMarkers([], positions, bunchingLayer);
-        expect(bunchingCache.size).toBe(0); // evicted
+    test('moves the existing parts instead of drawing them again', () => {
+        const layer = createLayerMock();
+        updateBunchingMarkers([makeBunching()], bothPositions, layer);
+        const [ringA, , link] = bunchingCache.get('Red:bus-101:bus-202').markers;
+
+        updateBunchingMarkers([makeBunching()], bothPositions, layer);
+        expect(L.marker).toHaveBeenCalledTimes(2);
+        expect(ringA.setLatLng).toHaveBeenCalledWith([42.36, -71.05]);
+        expect(link.setLatLngs).toHaveBeenCalled();
+    });
+
+    test('fades every part of a missing event, then removes them all', () => {
+        const layer = createLayerMock();
+        updateBunchingMarkers([makeBunching()], bothPositions, layer);
+        const { markers } = bunchingCache.get('Red:bus-101:bus-202');
+
+        for (let i = 1; i < GRACE_REFRESHES; i++) updateBunchingMarkers([], bothPositions, layer);
+        for (const part of markers) expect(part.element.classList.contains('is-stale')).toBe(true);
+
+        updateBunchingMarkers([], bothPositions, layer);
+        expect(layer.removeLayer).toHaveBeenCalledTimes(3);
+        expect(bunchingCache.size).toBe(0);
     });
 });
 
 // ═══════════════════════════════════════════════════════════════════════
-// Stats & age indicator
+// Route filter
 // ═══════════════════════════════════════════════════════════════════════
 
-describe('updateStats', () => {
+describe('filterByRoute', () => {
+    const classesOf = (vehicleId) => delayCache.get(vehicleId).marker.element.classList;
+    const twoRoutes = () => [makeDelay(), makeDelay({ vehicle_id: 'bus-202', route_id: '28' })];
+
     beforeEach(() => resetState());
 
-    test('renders stats to DOM and sets lastRefreshTime', () => {
-        document.body.innerHTML = '<div id="stats"></div>';
-
-        updateStats([makeDelay(), makeDelay({ vehicle_id: 'bus-202' })], 3);
-
-        const html = document.getElementById('stats').innerHTML;
-        expect(html).toContain('MBTA Live');
-        expect(html).toContain('2 vehicles with deviations');
-        expect(html).toContain('3 bunching events');
-        expect(getLastRefreshTime()).toBeInstanceOf(Date);
+    test('dims other routes and highlights the chosen one', () => {
+        updateDelayMarkers(twoRoutes(), createLayerMock());
+        filterByRoute('28');
+        expect(getActiveRouteFilter()).toBe('28');
+        expect(classesOf('bus-101').contains('is-dimmed')).toBe(true);
+        expect(classesOf('bus-202').contains('is-dimmed')).toBe(false);
+        expect(classesOf('bus-202').contains('is-selected')).toBe(true);
     });
 
-    test('sets data-age span class to fresh', () => {
-        document.body.innerHTML = '<div id="stats"></div>';
-        updateStats([makeDelay()], 0);
-
-        const ageEl = document.getElementById('data-age');
-        expect(ageEl).not.toBeNull();
-        expect(ageEl.innerHTML).toContain('class="fresh"');
-    });
-});
-
-describe('updateAgeIndicator', () => {
-    beforeEach(() => resetState());
-
-    test('renders fresh indicator when data is recent', () => {
-        document.body.innerHTML = '<div id="data-age"></div>';
-        setLastRefreshTime(new Date());
-
-        updateAgeIndicator();
-        expect(document.getElementById('data-age').innerHTML)
-            .toContain('class="fresh"');
+    test('applies to vehicles that appear in a later refresh', () => {
+        filterByRoute('28');
+        updateDelayMarkers(twoRoutes(), createLayerMock());
+        expect(classesOf('bus-101').contains('is-dimmed')).toBe(true);
     });
 
-    test('renders warning when data is moderately stale', () => {
-        document.body.innerHTML = '<div id="data-age"></div>';
-        setLastRefreshTime(new Date(Date.now() - STALE_WARN_MS - 1000));
-
-        updateAgeIndicator();
-        expect(document.getElementById('data-age').innerHTML)
-            .toContain('color:#e67e22');
+    test('keeps a stale vehicle faded while filtering', () => {
+        const layer = createLayerMock();
+        updateDelayMarkers(twoRoutes(), layer);
+        updateDelayMarkers([], layer);
+        filterByRoute('28');
+        expect(classesOf('bus-202').contains('is-stale')).toBe(true);
     });
 
-    test('renders stale when data is very old', () => {
-        document.body.innerHTML = '<div id="data-age"></div>';
-        setLastRefreshTime(new Date(Date.now() - STALE_ERROR_MS - 1000));
-
-        updateAgeIndicator();
-        expect(document.getElementById('data-age').innerHTML)
-            .toContain('class="stale"');
-    });
-});
-
-// ═══════════════════════════════════════════════════════════════════════
-// handleRefreshError
-// ═══════════════════════════════════════════════════════════════════════
-
-describe('handleRefreshError', () => {
-    beforeEach(() => {
-        resetState();
-        vi.spyOn(console, 'error').mockImplementation(() => {});
-    });
-
-    test('shows connection error', () => {
-        document.body.innerHTML = '<div id="stats"></div>';
-
-        handleRefreshError(new Error('fail'));
-
-        expect(document.getElementById('stats').innerHTML)
-            .toContain('Connection error');
-    });
-
-    test('includes data-age span when lastRefreshTime exists', () => {
-        document.body.innerHTML = '<div id="stats"></div>';
-        setLastRefreshTime(new Date());
-
-        handleRefreshError(new Error('fail'));
-
-        expect(document.getElementById('stats').innerHTML)
-            .toContain('data-age');
-    });
-
-    test('no data-age span when lastRefreshTime is null', () => {
-        document.body.innerHTML = '<div id="stats"></div>';
-
-        handleRefreshError(new Error('fail'));
-
-        expect(document.getElementById('stats').innerHTML)
-            .not.toContain('data-age');
+    test('shows everything again when cleared', () => {
+        updateDelayMarkers(twoRoutes(), createLayerMock());
+        filterByRoute('28');
+        filterByRoute(null);
+        expect(classesOf('bus-101').contains('is-dimmed')).toBe(false);
+        expect(classesOf('bus-202').contains('is-selected')).toBe(false);
     });
 });
 
@@ -704,15 +548,14 @@ describe('fetchLiveData', () => {
 // ═══════════════════════════════════════════════════════════════════════
 
 describe('resetState', () => {
-    test('clears caches and resets time', () => {
-        delayCache.set('x', { marker: {}, misses: 0 });
-        bunchingCache.set('y', { markers: [], misses: 0 });
-        setLastRefreshTime(new Date());
+    test('clears the caches and the filter', () => {
+        updateDelayMarkers([makeDelay()], createLayerMock());
+        filterByRoute('28');
 
         resetState();
 
         expect(delayCache.size).toBe(0);
         expect(bunchingCache.size).toBe(0);
-        expect(getLastRefreshTime()).toBeNull();
+        expect(getActiveRouteFilter()).toBeNull();
     });
 });

@@ -13,6 +13,7 @@
 
 import type {
     LiveResponse,
+    PipelineStatusResponse,
     RouteHistoryResponse,
     RoutePerformanceResponse,
 } from '../../src/api/types.js';
@@ -52,6 +53,14 @@ async function getJson<T>(url: string): Promise<T> {
  */
 export function fetchLiveData(): Promise<LiveResponse> {
     return getJson<LiveResponse>('/v1/status/live');
+}
+
+/**
+ * GET /v1/pipeline/status: when the pipeline last received a vehicle position.
+ * The live payload cannot tell "no service" from "pipeline stopped"; this can.
+ */
+export function fetchPipelineStatus(): Promise<PipelineStatusResponse> {
+    return getJson<PipelineStatusResponse>('/v1/pipeline/status');
 }
 
 /**

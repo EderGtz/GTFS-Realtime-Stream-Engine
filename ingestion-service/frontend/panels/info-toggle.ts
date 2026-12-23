@@ -1,43 +1,21 @@
 /**
- * "What is this?" help panel (top-right corner).
- *
- * WHAT THIS FILE OWNS:
- *   - open/close on button click
- *   - close on Escape
- *   - close when clicking outside the panel and button
+ * "What are you looking at?" dialog. The native modal <dialog> provides the
+ * focus trap, Escape and focus return.
  */
 
 import { mustGetElement } from '../lib/dom.js';
 
-/**
- * Wire up the info panel. Call once at startup (from the map entry module).
- * The button and panel are static markup in map.html, so "must exist" is a
- * real page invariant, and mustGetElement asserts it.
- */
 export function initInfoToggle(): void {
     const toggle = mustGetElement<HTMLButtonElement>('info-toggle');
-    const panel = mustGetElement<HTMLElement>('info-panel');
+    const panel = mustGetElement<HTMLDialogElement>('info-panel');
+    const close = mustGetElement<HTMLButtonElement>('info-close');
 
-    toggle.addEventListener('click', () => {
-        const open = panel.style.display === 'block';
-        panel.style.display = open ? 'none' : 'block';
-        toggle.classList.toggle('active', !open);
-    });
+    toggle.addEventListener('click', () => { panel.showModal(); });
+    close.addEventListener('click', () => { panel.close(); });
 
-    // Close on Escape
-    document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && panel.style.display === 'block') {
-            panel.style.display = 'none';
-            toggle.classList.remove('active');
-        }
-    });
-
-    // Close when clicking outside the panel and button
-    document.addEventListener('click', (e) => {
-        const target = e.target as Node | null;
-        if (target && !toggle.contains(target) && !panel.contains(target)) {
-            panel.style.display = 'none';
-            toggle.classList.remove('active');
-        }
+    // The dialog's padding lives on its inner element, so a click whose
+    // target is the dialog itself landed on the backdrop.
+    panel.addEventListener('click', (event) => {
+        if (event.target === panel) panel.close();
     });
 }
