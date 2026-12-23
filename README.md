@@ -25,6 +25,8 @@
 
 An event-driven pipeline that ingests, processes, and analyzes public transit telemetry. Deployed and running live at `http://157.90.113.98:3000/map`.
 
+![Live map: 29 of 257 vehicles more than 5 minutes late, with the delay printed on each late vehicle](docs/img/live_map.png)
+
 ## Why This Project Exists
 
 Many transit dashboard projects consume a pre-processed status API provided by the transit agency and render it directly, which gets working software in front of users quickly. This project takes a different path: it ingests **raw binary GTFS-Realtime feeds** (the Protobuf format transit agencies publish), decouples ingestion from processing with **Kafka**, and computes its own delay and bunching metrics. The goal is to demonstrate the full event-driven pipeline: ingestion, streaming, analytics, serving; rather than the visualization layer.
@@ -176,9 +178,11 @@ Express API exposing `GET /v1/status/live` — current delays, bunching events, 
 
 ### Phase 5 — Map, Enrichment & Anti-Flicker
 
-Leaflet map showing deviation markers (color-coded by severity) and bunching events (purple pairs with dashed polylines) on a map of Boston. Route name enrichment, 3-minute live window filtering, client-side marker caching to prevent flickering. Info panel explaining the pipeline to visitors.
+Live map of every vehicle that reached a stop in the last 3 minutes. The headline says how many are more than 5 minutes late, and the legend doubles as the distribution. Severity is encoded in size, shape and printed minutes as well as color, so it reads with any color vision; bunched pairs get a ring and a link. "On time" means within 3 minutes of the timetable everywhere: map, API and history.
 
-![Phase 5 Leaflet Map](docs/img/phase5_map.png)
+Each route has its live figures and up to 14 days of hourly history. The freshness line shows the age of the vehicle positions, not of the last request, so a stopped pipeline is visible. TypeScript with no UI framework, a CSP without inline code, and OpenStreetMap tiles muted in CSS.
+
+<img src="docs/img/live_map_mobile.png" alt="The same map on a phone, with the headline and legend in a bottom sheet" width="300">
 
 ### Phase 6 — Production Deployment
 
@@ -283,22 +287,9 @@ Without `--build`, Docker reuses the existing images and your changes are invisi
 
 ### Production Server
 
-After pushing changes to `main`, SSH in, pull, and rebuild:
+Every push to `main` deploys itself once all seven CI workflows pass for that commit. The server rebuilds only the application services that changed, waits until they are healthy, and goes back to the previous commit if they are not. Changes to MongoDB, PostgreSQL or Kafka stop the deploy and are applied by hand.
 
-```bash
-cd ~/workspace/GTFS-Realtime-Stream-Engine
-git pull origin main
-docker compose up -d --build
-docker image prune -f
-```
-
-`docker compose up -d` alone (without `--build`) restarts containers but keeps the old images. `--build` forces Docker to rebuild the images from the updated source before replacing the running containers.
-
-To verify the deploy worked:
-
-```bash
-curl http://localhost:3000/v1/status/live
-```
+How it works, manual rollback and key rotation: [Section 6 of the runbook](docs/phase6-deployment-guide.md#6-deployment).
 
 ## Repository Structure
 
@@ -315,10 +306,10 @@ GTFS-Realtime-Stream-Engine/
 │   ├── .dockerignore
 │   ├── frontend/                   # Map page TypeScript modules (Phase 5)
 │   │   ├── map.ts                    # Bundle entry: Leaflet map + 30s refresh loop
-│   │   ├── map-logic.ts              # Marker caches, popups, stats, route filter
-│   │   ├── lib/                      # Shared: api.ts (typed fetch), format.ts, dom.ts
+│   │   ├── map-logic.ts              # Marker caches, popups, route filter
+│   │   ├── lib/                      # Shared: severity bands, typed fetch, formatting
 │   │   ├── charts/                   # history-chart.ts (Chart.js trend + bucketing)
-│   │   └── panels/                   # route-search.ts, info-toggle.ts
+│   │   └── panels/                   # Overview, freshness, route view, mobile sheet
 │   ├── src/
 │   │   ├── index.ts                # Entry point: starts poller
 │   │   ├── config.ts               # Environment-based configuration
@@ -326,7 +317,7 @@ GTFS-Realtime-Stream-Engine/
 │   │   ├── ingestion/                # Poller, decoder, validator, Kafka producer
 │   │   ├── db/                       # MongoDB read connection (Phase 4)
 │   │   ├── api/                      # Express API: server, routes, middleware (Phase 4)
-│   │   ├── public/                   # Served statics: map.html, map.css + built dist/map.js
+│   │   ├── public/                   # Served statics: map.html, map.css (design tokens), fonts + built dist/
 │   │   └── utils/                    # Structured logging
 │   └── tests/                        # unit + integration (testcontainers)
 │
@@ -361,6 +352,10 @@ GTFS-Realtime-Stream-Engine/
 │   ├── src/compact.py            # NDJSON.gz day → zstd Parquet; verify-then-delete
 │   └── tests/                    # pytest unit tests (no Docker)
 │
+├── deploy/
+│   ├── deploy.sh                 # Runs on the server: deploy one commit, roll back on failure
+│   └── test-deploy.sh            # Its tests, with stub Docker and temporary git repos
+│
 ├── tests/
 │   ├── fixtures/gtfs/              # Shared real-world GTFS fixtures used by BOTH services' test suites
 │   └── contracts/                  # Shared API↔schema contracts (enforced by both test suites)
@@ -380,7 +375,7 @@ GTFS-Realtime-Stream-Engine/
 │   └── img/                        # Demo screenshots and GIFs
 │
 └── .github/
-    └── workflows/                  # CI: unit tests, integration tests (both services)
+    └── workflows/                  # Seven CI workflows + deploy.yml (CD)
 ```
 
 **Why two services and not one:** ingestion (TypeScript, I/O-bound polling) and analytics (Python, pandas/data-shape work) are genuinely different workloads decoupled by Kafka. `ingestion-service` also owns the serving API and the Leaflet map since it's the same runtime that already talks to MongoDB and Express.

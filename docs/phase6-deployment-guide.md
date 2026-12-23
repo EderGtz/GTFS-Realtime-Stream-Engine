@@ -213,14 +213,102 @@ cd ~/workspace/GTFS-Realtime-Stream-Engine
 docker compose build
 docker compose up -d
 
-# Subsequent deploys
-git pull origin main
-docker compose build
-docker compose up -d
 ```
 
 Build takes 2-5 minutes on first run (dependency download), ~30 seconds
 on subsequent runs (layer caching). Kafka and MongoDB volumes persist across rebuilds.
+
+### Continuous deployment
+
+After the first deploy, every push to `main` deploys itself:
+
+1. The seven CI workflows run. Each one that ends starts
+   `.github/workflows/deploy.yml`, whose `gate` job continues only when all
+   seven have passed for that exact commit. Pull requests and forks never
+   get past it.
+2. The `deploy` job connects over SSH as `deployer` with a key used for
+   nothing else, and sends the commit SHA.
+3. The server runs `/usr/local/bin/gtfs-deploy`, a copy of
+   `deploy/deploy.sh`. It accepts only a 40-character SHA that belongs to
+   `origin/main`, and takes a lock so deploys never overlap.
+4. It rebuilds the application services whose files changed, one at a time,
+   restarts them, and waits until they are ready.
+5. If anything fails, it restores the previous commit and images, and the
+   workflow ends in error.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Deployed, or the server already had the commit |
+| 1 | Failed. Anything already changed was rolled back; if the rollback failed too, the log says so |
+| 2 | Refused: not a SHA, or not a commit of `origin/main` |
+| 3 | The commit changes MongoDB, PostgreSQL, Kafka, volumes, networks or the list of services. Nothing was applied |
+
+After exit code 3, apply the commit by hand as described in
+[Operations](#8-operations). The full log is on the server, in
+`~/.local/state/gtfs-deploy/deploy.log`.
+
+GitHub needs an environment called `production`, limited to `main`, with the
+secrets `DEPLOY_SSH_KEY` and `DEPLOY_KNOWN_HOSTS` and the variable
+`DEPLOY_HOST`.
+
+### Updating the deploy script
+
+A push does not change the installed script: otherwise anyone able to push
+could change what the key may execute. The deploy log warns when both copies
+differ. To install a new version, as root on the server:
+
+```bash
+install -o root -g root -m 0755 \
+  /home/deployer/workspace/GTFS-Realtime-Stream-Engine/deploy/deploy.sh \
+  /usr/local/bin/gtfs-deploy
+```
+
+### Rolling back by hand
+
+The usual way is to revert on `main`, which goes through CI and deploys:
+
+```bash
+git revert <bad-commit>
+git push origin main
+```
+
+If production cannot wait for CI, put the previous version up first, as
+`deployer`. Name only the services the bad commit changed:
+
+```bash
+cd ~/workspace/GTFS-Realtime-Stream-Engine
+git reset --hard <good-commit>
+docker compose build api
+docker compose up -d --no-deps api
+```
+
+Then revert on `main` as well, or the next push deploys the bad commit again.
+
+If a deploy was cut off by a reboot, or its rollback failed, the next one
+refuses to start. Check the containers, bring them to the commit written in
+`~/.local/state/gtfs-deploy/in-progress`, and delete that file.
+
+### Rotating the deploy key
+
+```bash
+# 1. New key, in memory only
+dir=$(mktemp -d -p /dev/shm)
+ssh-keygen -q -t ed25519 -N '' -C gtfs-deploy -f "$dir/key"
+
+# 2. As root on the server: replace the line that ends in gtfs-deploy in
+#    /home/deployer/.ssh/authorized_keys with this one
+echo "restrict,command=\"/usr/local/bin/gtfs-deploy\" $(cat "$dir/key.pub")"
+
+# 3. Store the private key in GitHub, then delete it
+gh secret set DEPLOY_SSH_KEY --env production < "$dir/key"
+rm -r "$dir"
+```
+
+To cut access at once, delete that line from `authorized_keys`.
+
+`DEPLOY_KNOWN_HOSTS` pins the server's host key. It changes only if the server
+is rebuilt; compare the new fingerprint through the Hetzner console before
+storing it.
 
 ---
 
@@ -251,7 +339,11 @@ deploy patience: ~4 minutes before the map shows markers.
 
 ## 8. Operations
 
-### Updating the code
+### Updating the code by hand
+
+Pushing to `main` does this on its own (see
+[Continuous deployment](#continuous-deployment)). By hand, for infrastructure
+changes:
 
 ```bash
 git pull origin main
