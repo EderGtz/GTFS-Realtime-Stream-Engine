@@ -94,6 +94,8 @@ start_logging() {
     mkdir -p "$STATE_DIR"
     chmod 700 "$STATE_DIR"
     LOG_FILE=$STATE_DIR/deploy.log
+    # tee creates the file in the background, possibly after trim_log reads it.
+    touch "$LOG_FILE"
     exec > >(trap '' HUP PIPE INT TERM; exec tee -a -p "$LOG_FILE") 2>&1
     LOGGER_PID=$!
 }
