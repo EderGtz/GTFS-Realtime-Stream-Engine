@@ -1,8 +1,6 @@
-import { describe, expect, test, vi } from 'vitest';
+import { describe, expect, test } from 'vitest';
 
-vi.mock('leaflet', () => ({}));
-
-import { mutePixels } from '../../frontend/lib/muted-tiles.js';
+import { mutePixels } from '../../frontend/lib/mute-pixels.js';
 
 describe('mutePixels', () => {
     test('removes hue and keeps transparency', () => {

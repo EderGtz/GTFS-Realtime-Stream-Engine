@@ -25,8 +25,7 @@ function createMarkerMock() {
     return {
         setLatLng: vi.fn().mockReturnThis(),
         setLatLngs: vi.fn().mockReturnThis(),
-        setIcon: vi.fn().mockReturnThis(),
-        setZIndexOffset: vi.fn().mockReturnThis(),
+        setSymbol: vi.fn().mockReturnThis(),
         setPopupContent: vi.fn().mockReturnThis(),
         bindPopup: vi.fn().mockReturnThis(),
         addTo: vi.fn().mockReturnThis(),
@@ -43,19 +42,25 @@ function createMarkerMock() {
 const { L } = vi.hoisted(() => {
     // Minimal Leaflet module — just enough for the functions under test.
     const L = {
-        marker: vi.fn(() => createMarkerMock()),
         polyline: vi.fn(() => createMarkerMock()),
-        divIcon: vi.fn((options) => options),
     };
     return { L };
 });
 
 vi.mock('leaflet', () => L);
 
+// The real symbol builders, with a fake marker: drawing needs a live map.
+const { createSymbolMarker } = vi.hoisted(() => ({ createSymbolMarker: vi.fn() }));
+vi.mock('../../frontend/lib/symbol-marker.ts', async (importOriginal) => ({
+    ...(await importOriginal()),
+    createSymbolMarker,
+}));
+
 beforeEach(() => {
     // The module mock is shared across tests — zero the call history so the
     // per-test call-count assertions start from 0 (implementations stay).
     vi.clearAllMocks();
+    createSymbolMarker.mockImplementation(() => createMarkerMock());
 });
 
 // ── Import after the module mock is set up ────────────────────────────
@@ -369,18 +374,18 @@ describe('updateDelayMarkers', () => {
             makeDelay({ vehicle_id: 'bus-202', deviation_seconds: 720 }),
         ], layer);
 
-        const [onTime, veryLate] = L.marker.mock.calls.map(([, options]) => options);
-        expect(onTime.icon.className).toContain('vehicle--on-time');
-        expect(veryLate.icon.className).toContain('vehicle--very-late');
-        expect(veryLate.icon.html).toContain('12');
-        expect(veryLate.zIndexOffset).toBeGreaterThan(onTime.zIndexOffset);
-        expect(L.marker.mock.results[0].value.addTo).toHaveBeenCalledWith(layer);
+        const [onTime, veryLate] = createSymbolMarker.mock.calls.map(([, symbol]) => symbol);
+        expect(onTime.className).toContain('vehicle--on-time');
+        expect(veryLate.className).toContain('vehicle--very-late');
+        expect(veryLate.svg).toContain('>12<');
+        expect(veryLate.level).toBeGreaterThan(onTime.level);
+        expect(createSymbolMarker.mock.results[0].value.addTo).toHaveBeenCalledWith(layer);
     });
 
     test('skips vehicles without a location', () => {
         const seen = updateDelayMarkers([makeDelay({ location: null })], createLayerMock());
         expect(seen.size).toBe(0);
-        expect(L.marker).not.toHaveBeenCalled();
+        expect(createSymbolMarker).not.toHaveBeenCalled();
     });
 
     test('moves an existing marker and changes its icon only with its severity', () => {
@@ -391,12 +396,11 @@ describe('updateDelayMarkers', () => {
         updateDelayMarkers([makeDelay({ deviation_seconds: 90 })], layer);
         expect(marker.setLatLng).toHaveBeenCalledWith([42.3601, -71.0589]);
         expect(marker.setPopupContent).toHaveBeenCalled();
-        expect(marker.setIcon).not.toHaveBeenCalled();
+        expect(marker.setSymbol).not.toHaveBeenCalled();
 
         updateDelayMarkers([makeDelay({ deviation_seconds: 700 })], layer);
         expect(delayCache.get('bus-101').marker).toBe(marker);
-        expect(marker.setIcon).toHaveBeenCalledTimes(1);
-        expect(marker.setZIndexOffset).toHaveBeenCalledTimes(1);
+        expect(marker.setSymbol).toHaveBeenCalledTimes(1);
     });
 
     test('leaves the popup alone while its content is the same', () => {
@@ -449,7 +453,7 @@ describe('updateBunchingMarkers', () => {
     test('draws a ring per vehicle and a link between them', () => {
         const seen = updateBunchingMarkers([makeBunching()], bothPositions, createLayerMock());
         expect(seen).toEqual(new Set(['Red:bus-101:bus-202']));
-        expect(L.marker).toHaveBeenCalledTimes(2);
+        expect(createSymbolMarker).toHaveBeenCalledTimes(2);
         expect(L.polyline).toHaveBeenCalledWith(
             [[42.36, -71.05], [42.35, -71.06]],
             { className: 'bunching-link' },
@@ -459,12 +463,12 @@ describe('updateBunchingMarkers', () => {
     test('draws one ring and no link while one position is unknown', () => {
         const onlyA = new Map([['bus-101', [42.36, -71.05]]]);
         updateBunchingMarkers([makeBunching()], onlyA, createLayerMock());
-        expect(L.marker).toHaveBeenCalledTimes(1);
+        expect(createSymbolMarker).toHaveBeenCalledTimes(1);
         expect(L.polyline).not.toHaveBeenCalled();
     });
 
     test('marks one ring per pair with a 2, even with one position known', () => {
-        const ringHtml = () => L.marker.mock.calls.map(([, options]) => options.icon.html);
+        const ringHtml = () => createSymbolMarker.mock.calls.map(([, symbol]) => symbol.svg);
         updateBunchingMarkers([makeBunching()], new Map([['bus-202', [42.35, -71.06]]]), createLayerMock());
         expect(ringHtml()).toHaveLength(1);
         expect(ringHtml()[0]).toContain('>2<');
@@ -488,7 +492,7 @@ describe('updateBunchingMarkers', () => {
         const [ringA, , link] = bunchingCache.get('Red:bus-101:bus-202').markers;
 
         updateBunchingMarkers([makeBunching()], bothPositions, layer);
-        expect(L.marker).toHaveBeenCalledTimes(2);
+        expect(createSymbolMarker).toHaveBeenCalledTimes(2);
         expect(ringA.setLatLng).toHaveBeenCalledWith([42.36, -71.05]);
         expect(link.setLatLngs).toHaveBeenCalled();
     });

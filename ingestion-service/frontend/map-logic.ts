@@ -6,20 +6,22 @@
  *   - popup HTML builders for both marker kinds
  *   - the route and severity filters (dim everything else)
  *
- * Markers are HTML icons, so every color, size and shape lives in map.css.
- * This file only decides which classes apply.
+ * Markers are SVG symbols styled by map.css (see lib/symbol-marker.ts). This
+ * file only decides which symbol and classes apply.
  *
  * Exercised by tests/api/map-logic.test.ts, which mocks Leaflet: functions
  * that touch the map receive their layer as a parameter for that reason.
  */
 
 import * as L from 'leaflet';
-import type { DivIcon, LayerGroup, Marker, Polyline, PopupOptions } from 'leaflet';
+import type { LayerGroup, Polyline, PopupOptions } from 'leaflet';
 
 import type { BunchingEntry, DelayEntry } from '../src/api/types.js';
 import { escapeHtml, formatSeconds } from './lib/format.js';
-import { deviationLabel, markerText, severityOf, severityRank } from './lib/severity.js';
+import { deviationLabel, markerText, severityOf } from './lib/severity.js';
 import type { SeverityId } from './lib/severity.js';
+import { createSymbolMarker, ringSymbol, vehicleSymbol } from './lib/symbol-marker.js';
+import type { SymbolMarker } from './lib/symbol-marker.js';
 
 // ── Constants ────────────────────────────────────────────────────────────
 
@@ -32,11 +34,6 @@ const GRACE_REFRESHES = 2;
 const MAP_CENTER: [number, number] = [42.3601, -71.0589];
 const MAP_ZOOM = 12;
 
-/** Icon box, larger than the drawn symbol so small dots are easy to tap. */
-const VEHICLE_ICON_PX = 28;
-const BUNCHING_ICON_PX = 40;
-const RANK_Z_OFFSET = 1000;
-
 const DIMMED_CLASS = 'is-dimmed';
 const SELECTED_CLASS = 'is-selected';
 const STALE_CLASS = 'is-stale';
@@ -47,7 +44,7 @@ const STALE_CLASS = 'is-stale';
 type LatLon = [number, number];
 
 interface DelayMarkerEntry {
-    marker: Marker;
+    marker: SymbolMarker;
     /** Consecutive refreshes this vehicle was absent from. */
     misses: number;
     route_id: string | null;
@@ -59,7 +56,7 @@ interface DelayMarkerEntry {
 type SeverityFilter = SeverityId | 'bunched';
 
 /** Vehicle A, vehicle B, link. A slot is null while its position is unknown. */
-type BunchingMarkers = [Marker | null, Marker | null, Polyline | null];
+type BunchingMarkers = [SymbolMarker | null, SymbolMarker | null, Polyline | null];
 
 interface BunchingMarkerEntry {
     markers: BunchingMarkers;
@@ -158,17 +155,18 @@ function formatBunchingPopup(entry: BunchingEntry, missingVehicles: string[] = [
 
 /** Room for the attribution above the popup and the zoom buttons below it. */
 const POPUP_OPTIONS: PopupOptions = {
+    offset: [0, -4],
     autoPanPaddingTopLeft: [12, 36],
     autoPanPaddingBottomRight: [12, 100],
 };
 
-const popupHtml = new WeakMap<Marker | Polyline, string>();
+const popupHtml = new WeakMap<SymbolMarker | Polyline, string>();
 
 /**
  * Replacing a popup's content drops keyboard focus inside it, so do it only
  * when the content changed, and put the focus back on the popup's button.
  */
-function updatePopup(layer: Marker | Polyline, html: string): void {
+function updatePopup(layer: SymbolMarker | Polyline, html: string): void {
     if (popupHtml.get(layer) === html) return;
     popupHtml.set(layer, html);
 
@@ -217,14 +215,6 @@ function positionOf(delay: DelayEntry): LatLon | null {
 
 // ── Marker appearance ────────────────────────────────────────────────────
 
-function vehicleIcon(severity: SeverityId, text: string): DivIcon {
-    return L.divIcon({
-        className: `vehicle vehicle--${severity}`,
-        html: `<span class="symbol symbol--${severity}">${text}</span>`,
-        iconSize: [VEHICLE_ICON_PX, VEHICLE_ICON_PX],
-    });
-}
-
 function isOtherRoute(routeId: string | null): boolean {
     return activeRouteFilter !== null && routeId !== activeRouteFilter;
 }
@@ -249,7 +239,7 @@ function isBunchingDimmed(entry: BunchingMarkerEntry): boolean {
  * Single place that turns state into classes. Filter and staleness used to
  * write opacities separately, so the last writer hid the other's state.
  */
-function applyClasses(layers: ReadonlyArray<Marker | Polyline | null>, dimmed: boolean, stale: boolean): void {
+function applyClasses(layers: ReadonlyArray<SymbolMarker | Polyline | null>, dimmed: boolean, stale: boolean): void {
     const isFiltering = activeRouteFilter !== null || activeSeverityFilter !== null;
     for (const layer of layers) {
         const classes = layer?.getElement()?.classList;
@@ -277,13 +267,8 @@ function applyAllStates(): void {
 function createDelayMarker(delay: DelayEntry, position: LatLon, popup: string, layer: LayerGroup): DelayMarkerEntry {
     const severity = severityOf(delay.deviation_seconds);
     const text = markerText(delay.deviation_seconds);
-    const marker = L.marker(position, {
-        icon: vehicleIcon(severity, text),
-        zIndexOffset: severityRank(severity) * RANK_Z_OFFSET,
-        // Hundreds of tab stops would trap keyboard users. The sidebar lists
-        // the vehicles that matter and opens the same popup.
-        keyboard: false,
-    })
+    const marker = createSymbolMarker(position, vehicleSymbol(severity, text));
+    marker
         .bindPopup(popup, POPUP_OPTIONS)
         .addTo(layer);
 
@@ -298,10 +283,9 @@ function updateDelayMarker(entry: DelayMarkerEntry, delay: DelayEntry, position:
 
     entry.marker.setLatLng(position);
     updatePopup(entry.marker, popup);
-    // setIcon rebuilds the element, so skip it when nothing visible changed.
+    // Redrawing replaces the symbol's elements, so skip it when nothing changed.
     if (severity !== entry.severity || text !== entry.text) {
-        entry.marker.setIcon(vehicleIcon(severity, text));
-        entry.marker.setZIndexOffset(severityRank(severity) * RANK_Z_OFFSET);
+        entry.marker.setSymbol(vehicleSymbol(severity, text));
         entry.severity = severity;
         entry.text = text;
     }
@@ -358,32 +342,19 @@ function evictStaleDelays(seenIds: Set<string>, layer: LayerGroup): void {
 
 // ── Bunching markers ─────────────────────────────────────────────────────
 
-/**
- * The first ring of a pair carries a "2": from afar both rings overlap, and
- * when only one vehicle has a known position its ring stands for the pair.
- */
-function createBunchingRing(position: LatLon, isFirst: boolean, popup: string, layer: LayerGroup): Marker {
-    return L.marker(position, {
-        icon: L.divIcon({
-            className: 'bunching',
-            html: `<span class="bunching-ring"></span>${isFirst ? '<span class="bunching-count">2</span>' : ''}`,
-            iconSize: [BUNCHING_ICON_PX, BUNCHING_ICON_PX],
-        }),
-        // Below the vehicles, so the ring never blocks a vehicle's own popup.
-        zIndexOffset: -RANK_Z_OFFSET,
-        keyboard: false,
-    })
-        .bindPopup(popup, POPUP_OPTIONS)
-        .addTo(layer);
+function createBunchingRing(position: LatLon, isFirst: boolean, popup: string, layer: LayerGroup): SymbolMarker {
+    const ring = createSymbolMarker(position, ringSymbol(isFirst));
+    ring.bindPopup(popup, POPUP_OPTIONS).addTo(layer);
+    return ring;
 }
 
 function placeBunchingRing(
-    ring: Marker | null,
+    ring: SymbolMarker | null,
     position: LatLon | undefined,
     isFirst: boolean,
     popup: string,
     layer: LayerGroup,
-): Marker | null {
+): SymbolMarker | null {
     if (!position) return ring;
     if (!ring) return createBunchingRing(position, isFirst, popup, layer);
     ring.setLatLng(position);
@@ -519,7 +490,7 @@ function isVehicleHidden(vehicleId: string): boolean {
     return entry !== undefined && isVehicleDimmed(vehicleId, entry);
 }
 
-function getVehicleMarker(vehicleId: string): Marker | null {
+function getVehicleMarker(vehicleId: string): SymbolMarker | null {
     return delayCache.get(vehicleId)?.marker ?? null;
 }
 

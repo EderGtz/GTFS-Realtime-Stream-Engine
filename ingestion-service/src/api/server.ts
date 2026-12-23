@@ -45,9 +45,12 @@ export function createApp(collections?: ApiCollections, pgPool?: pg.Pool): expre
                 imgSrc: [
                     "'self'",
                     "data:",
+                    // Muted base tiles, produced by the page's own worker.
+                    "blob:",
                     "https://tile.openstreetmap.org",
                 ],
-                connectSrc: ["'self'"],
+                connectSrc: ["'self'", "https://tile.openstreetmap.org"],
+                workerSrc: ["'self'"],
                 upgradeInsecureRequests: null,
             },
         },

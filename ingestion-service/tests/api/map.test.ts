@@ -75,7 +75,9 @@ describe('GET /map', () => {
         const res = await request(createApp()).get('/map');
         const csp = res.headers['content-security-policy'];
         expect(csp).not.toContain('unsafe-inline');
-        expect(csp).toContain("img-src 'self' data: https://tile.openstreetmap.org;");
+        expect(csp).toContain("img-src 'self' data: blob: https://tile.openstreetmap.org;");
+        expect(csp).toContain("connect-src 'self' https://tile.openstreetmap.org");
+        expect(csp).toContain("worker-src 'self'");
     });
 
     test.each([
@@ -117,6 +119,12 @@ describe('GET /map', () => {
         expect(res.text).toContain('/v1/status/live');
         // Leaflet and Chart.js are packed in — no CDN references survive.
         expect(res.text).not.toContain('unpkg.com');
+    });
+
+    test('serves the tile worker as a script', async () => {
+        const res = await request(createApp()).get('/dist/tile-worker.js');
+        expect(res.status).toBe(200);
+        expect(res.headers['content-type']).toMatch(/javascript/);
     });
 
     test('serves the bundled Leaflet stylesheet as static file', async () => {

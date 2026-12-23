@@ -61,6 +61,14 @@
     --space-4: 20px;
     --space-5: 32px;
 
+    /* Marker diameters, shared by the legend and the map */
+    --size-on-time: 9px;
+    --size-early: 12px;
+    --size-slight: 14px;
+    --size-late: 21px;
+    --size-very-late: 28px;
+    --size-highlighted: 14px;
+
     --radius: 4px;
     --sidebar-width: 372px;
     --sheet-peek: 187px;
@@ -156,21 +164,14 @@ button svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke
     color: var(--on-severity); font-weight: 600; line-height: 1;
     font-variant-numeric: tabular-nums;
 }
-.symbol--on-time { width: 9px; height: 9px; border-width: 1px; background: var(--on-time); }
-.symbol--early { width: 12px; height: 12px; border-radius: 1px; transform: rotate(45deg); background: var(--early); }
-.symbol--slight { width: 14px; height: 14px; background: var(--slight); box-shadow: 0 0 0 1px var(--ink); }
-.symbol--late { width: 21px; height: 21px; background: var(--late); font-size: 12px; }
-.symbol--very-late { width: 28px; height: 28px; background: var(--very-late); font-size: 15px; }
+.symbol--on-time { width: var(--size-on-time); height: var(--size-on-time); border-width: 1px; background: var(--on-time); }
+.symbol--early { width: var(--size-early); height: var(--size-early); border-radius: 1px; transform: rotate(45deg); background: var(--early); }
+.symbol--slight { width: var(--size-slight); height: var(--size-slight); background: var(--slight); box-shadow: 0 0 0 1px var(--ink); }
+.symbol--late { width: var(--size-late); height: var(--size-late); background: var(--late); font-size: 12px; }
+.symbol--very-late { width: var(--size-very-late); height: var(--size-very-late); background: var(--very-late); font-size: 15px; }
 .bunching-ring {
     display: block; width: 26px; height: 26px; border-radius: 50%;
     border: 5px double var(--bunched);
-}
-
-.bunching-count {
-    position: absolute; top: -5px; right: -5px;
-    display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
-    background: var(--bunched); color: var(--on-severity); border: 1.5px solid var(--paper);
-    font: 600 12px/1 var(--font);
 }
 
 /* ── Legend: symbol key and distribution in one table ─────────── */
@@ -260,18 +261,35 @@ details p { margin-top: var(--space-2); color: var(--ink-soft); }
 
 #map:focus-visible { outline-offset: -3px; }
 
-.vehicle, .bunching { display: grid; place-items: center; }
-.vehicle { transition: opacity 0.2s; }
-.vehicle.is-stale, .bunching.is-stale { opacity: 0.45; }
+/* Symbols are SVG groups in one shared pane; see lib/symbol-marker.ts. */
+.symbols-pane { z-index: 450; }
+.symbols-pane .leaflet-interactive { pointer-events: auto; }
+.symbols-pane text { fill: var(--on-severity); font: 600 12px var(--font); text-anchor: middle; }
+.hit { fill: transparent; }
+.shape { stroke: var(--paper); stroke-width: 1.5px; }
+.vehicle--on-time .shape { r: calc(var(--size-on-time) / 2); fill: var(--on-time); stroke-width: 1px; }
+.vehicle--early .shape {
+    x: calc(var(--size-early) / -2); y: calc(var(--size-early) / -2);
+    width: var(--size-early); height: var(--size-early); fill: var(--early);
+}
+.vehicle--slight .shape { r: calc(var(--size-slight) / 2); fill: var(--slight); stroke: var(--ink); }
+.vehicle--late .shape { r: calc(var(--size-late) / 2); fill: var(--late); }
+.vehicle--very-late .shape { r: calc(var(--size-very-late) / 2); fill: var(--very-late); }
+#map .vehicle--very-late text { font-size: 15px; }
+
+.ring { fill: none; stroke: var(--bunched); stroke-width: 2px; }
+.ring-halo { fill: var(--paper); fill-opacity: 0.7; }
+.ring-count circle { fill: var(--bunched); stroke: var(--paper); stroke-width: 1.5px; }
 .bunching-link { stroke: var(--bunched); stroke-width: 4; stroke-dasharray: 1 7; }
+
+.vehicle.is-stale, .bunching.is-stale { opacity: 0.45; }
 .bunching-link.is-stale { stroke-opacity: 0.4; }
 .vehicle.is-dimmed, .bunching.is-dimmed { opacity: 0.14; }
 /* A faded marker must not catch the click meant for a highlighted one. */
 #map .is-dimmed { pointer-events: none; }
 .bunching-link.is-dimmed { stroke-opacity: 0.14; }
-
-/* Highlighted vehicles stay readable even when all its vehicles are on time. */
-.vehicle.is-selected .symbol--on-time { width: 14px; height: 14px; border-width: 1.5px; background: var(--ink); }
+/* Highlighted vehicles stay readable even when all of them are on time. */
+.vehicle--on-time.is-selected .shape { r: calc(var(--size-highlighted) / 2); fill: var(--ink); }
 
 #route-chip { display: none; }
 

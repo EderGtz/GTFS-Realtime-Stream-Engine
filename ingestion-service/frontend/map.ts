@@ -22,6 +22,7 @@ import {
 } from './map-logic.js';
 import { fetchLiveData, fetchPipelineStatus } from './lib/api.js';
 import { mutedTileLayer } from './lib/muted-tiles.js';
+import { initSymbols } from './lib/symbol-marker.js';
 import { prefersReducedMotion } from './lib/theme.js';
 import {
     currentFreshness,
@@ -54,7 +55,6 @@ const map = L.map('map', {
     attributionControl: false,
     zoomAnimation: animate,
     fadeAnimation: animate,
-    markerZoomAnimation: animate,
 }).setView(MAP_CENTER, homeZoom());
 
 const attribution = L.control.attribution({ prefix: false }).addTo(map);
@@ -74,7 +74,11 @@ narrowScreen.addEventListener('change', placeControls);
 mutedTileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     maxZoom: 19,
+    // Load tiles when a gesture ends instead of at every level it crosses.
+    updateWhenZooming: false,
 }).addTo(map);
+
+initSymbols(map);
 
 const vehicleLayer = L.layerGroup().addTo(map);
 const bunchingLayer = L.layerGroup().addTo(map);

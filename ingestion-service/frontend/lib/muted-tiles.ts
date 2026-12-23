@@ -1,60 +1,64 @@
 /**
- * Base map tiles, muted once when each one loads.
+ * Base map tiles, muted once in a worker and shown as ordinary images.
  *
- * A CSS filter on the tile pane looks the same, but the browser recomputes it
- * for the whole pane on every frame of a zoom, which made zooming stutter.
- * Here each tile is a finished bitmap that the browser only has to move.
+ * Images are the cheapest thing a browser can move during a zoom. A CSS filter
+ * is recomputed on every frame, and one canvas per tile costs a texture upload
+ * each: both made zooming stutter on phones.
  */
 
 import * as L from 'leaflet';
-import type { Coords, DoneCallback, GridLayer, GridLayerOptions } from 'leaflet';
+import type { Coords, DoneCallback, GridLayer, GridLayerOptions, TileEvent } from 'leaflet';
 
-/** Share of the original contrast to keep, and brightness gain after it. */
-const CONTRAST = 0.55;
-const BRIGHTNESS = 1.36;
+import type { TileRequest, TileResponse } from '../workers/tile-worker.js';
 
-const MID_GREY = 127.5;
+const WORKER_URL = '/dist/tile-worker.js';
 
-/** Turn RGBA pixels into pale, low-contrast greys, in place. */
-export function mutePixels(pixels: Uint8ClampedArray): void {
-    for (let i = 0; i < pixels.length; i += 4) {
-        // Rec. 709 luminance, the same weights as the CSS grayscale filter.
-        const luminance = 0.2126 * (pixels[i] ?? 0)
-            + 0.7152 * (pixels[i + 1] ?? 0)
-            + 0.0722 * (pixels[i + 2] ?? 0);
-        const grey = ((luminance - MID_GREY) * CONTRAST + MID_GREY) * BRIGHTNESS;
-        pixels[i] = grey;
-        pixels[i + 1] = grey;
-        pixels[i + 2] = grey;
-    }
-}
+type BlobCallback = (blob: Blob | null) => void;
 
-function drawMuted(canvas: HTMLCanvasElement, image: HTMLImageElement): void {
-    canvas.width = image.naturalWidth;
-    canvas.height = image.naturalHeight;
-    const context = canvas.getContext('2d', { willReadFrequently: true });
-    if (!context) return;
-    context.drawImage(image, 0, 0);
-    const data = context.getImageData(0, 0, canvas.width, canvas.height);
-    mutePixels(data.data);
-    context.putImageData(data, 0, 0);
+/** Returns a loader backed by one worker, or null where it cannot run. */
+function createTileLoader(): ((url: string, callback: BlobCallback) => void) | null {
+    if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') return null;
+
+    const worker = new Worker(WORKER_URL, { type: 'module' });
+    const pending = new Map<number, BlobCallback>();
+    let nextId = 0;
+    worker.onmessage = ({ data }: MessageEvent<TileResponse>) => {
+        pending.get(data.id)?.(data.blob);
+        pending.delete(data.id);
+    };
+    return (url, callback) => {
+        const request: TileRequest = { id: nextId++, url };
+        pending.set(request.id, callback);
+        worker.postMessage(request);
+    };
 }
 
 export function mutedTileLayer(urlTemplate: string, options: GridLayerOptions): GridLayer {
+    const loadMuted = createTileLoader();
+    // Without the worker, old browsers show the tiles in their own colors.
+    if (!loadMuted) return L.tileLayer(urlTemplate, options);
+
     const MutedTiles = L.GridLayer.extend({
-        createTile(coords: Coords, done: DoneCallback): HTMLCanvasElement {
-            const canvas = document.createElement('canvas');
-            const image = new Image();
-            // Reading pixels needs a CORS request; the tile server allows any origin.
-            image.crossOrigin = 'anonymous';
-            image.onload = () => {
-                drawMuted(canvas, image);
-                done(undefined, canvas);
-            };
-            image.onerror = () => { done(new Error(`Tile failed to load: ${image.src}`), canvas); };
-            image.src = L.Util.template(urlTemplate, coords);
-            return canvas;
+        createTile(coords: Coords, done: DoneCallback): HTMLImageElement {
+            const tile = document.createElement('img');
+            tile.alt = '';
+            const url = L.Util.template(urlTemplate, coords);
+            loadMuted(url, (blob) => {
+                if (!blob) {
+                    done(new Error(`Tile failed to load: ${url}`), tile);
+                    return;
+                }
+                tile.onload = () => { done(undefined, tile); };
+                tile.src = URL.createObjectURL(blob);
+            });
+            return tile;
         },
     }) as unknown as new (options: GridLayerOptions) => GridLayer;
-    return new MutedTiles(options);
+
+    const layer = new MutedTiles(options);
+    layer.on('tileunload', (event) => {
+        const { src } = (event as TileEvent).tile;
+        if (src) URL.revokeObjectURL(src);
+    });
+    return layer;
 }
