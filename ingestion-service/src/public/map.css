@@ -248,10 +248,6 @@ details p { margin-top: var(--space-2); color: var(--ink-soft); }
 
 #map:focus-visible { outline-offset: -3px; }
 
-/* The base map is context: drop its color and flatten its contrast so only
-   the vehicles carry hue. */
-#map .leaflet-tile-pane { filter: grayscale(1) contrast(0.55) brightness(1.36); }
-
 .vehicle, .bunching { display: grid; place-items: center; }
 .vehicle { transition: opacity 0.2s; }
 .vehicle.is-stale, .bunching.is-stale { opacity: 0.45; }

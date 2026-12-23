@@ -180,7 +180,7 @@ Express API exposing `GET /v1/status/live` — current delays, bunching events, 
 
 Live map of every vehicle that reached a stop in the last 3 minutes. The headline says how many are more than 5 minutes late, and the legend doubles as the distribution. Severity is encoded in size, shape and printed minutes as well as color, so it reads with any color vision; bunched pairs get a ring and a link. "On time" means within 3 minutes of the timetable everywhere: map, API and history.
 
-Each route has its live figures and up to 14 days of hourly history. The freshness line shows the age of the vehicle positions, not of the last request, so a stopped pipeline is visible. TypeScript with no UI framework, a CSP without inline code, and OpenStreetMap tiles muted in CSS.
+Each route has its live figures and up to 14 days of hourly history. The freshness line shows the age of the vehicle positions, not of the last request, so a stopped pipeline is visible. TypeScript with no UI framework, a CSP without inline code, and OpenStreetMap tiles muted once as they load, so zooming stays smooth.
 
 <img src="docs/img/live_map_mobile.png" alt="The same map on a phone, with the headline and legend in a bottom sheet" width="300">
 

@@ -20,6 +20,7 @@ import {
     updateDelayMarkers,
 } from './map-logic.js';
 import { fetchLiveData, fetchPipelineStatus } from './lib/api.js';
+import { mutedTileLayer } from './lib/muted-tiles.js';
 import { prefersReducedMotion } from './lib/theme.js';
 import {
     currentFreshness,
@@ -68,7 +69,7 @@ function placeControls(): void {
 placeControls();
 narrowScreen.addEventListener('change', placeControls);
 
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+mutedTileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     maxZoom: 19,
 }).addTo(map);
