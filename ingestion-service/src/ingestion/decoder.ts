@@ -28,6 +28,7 @@ export interface DecodedVehiclePosition {
 }
 
 export interface DecodedFeedMessage {
+    header?: { timestamp?: string };
     entity: DecodedVehiclePosition[];
 }
 

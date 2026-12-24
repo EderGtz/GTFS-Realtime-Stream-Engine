@@ -1,0 +1,25 @@
+{
+  "id": "metrobus-cdmx",
+  "name": "Metrobús",
+  "timezone": "America/Mexico_City",
+  "realtime": {
+    "vehiclePositionsUrl": null,
+    "pollSeconds": 30,
+    "timeoutSeconds": 15,
+    "maxPositionAgeSeconds": 300
+  },
+  "static": {
+    "url": null
+  },
+  "auth": {
+    "type": "token-exchange",
+    "url": "https://metrobus-gtfs.sinopticoplus.com/gtfs-api/partnerValidation",
+    "userEnv": "METROBUS_USER",
+    "passwordEnv": "METROBUS_PASSWORD",
+    "userField": "usuario",
+    "passwordField": "senha",
+    "realtimeUrlField": "urlRealTime",
+    "staticUrlField": "urlStatic",
+    "validSeconds": 600
+  }
+}
