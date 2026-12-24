@@ -1,7 +1,7 @@
 """Parquet retention: bound the compacted tier's disk growth.
 
 Compaction (compact.py) is the archive's final form, but nothing deleted it:
-the compacted tier grew at ~90 MB/day on the production VPS and the
+the compacted tier grew at ~90 MB/day in production and the
 2026-11-01 disk-pressure incident closed with this policy explicitly open.
 ``prune_parquet_days`` closes that gap — each daily pass deletes
 ``parquet/date=YYYY-MM-DD`` directories once they age past the configured

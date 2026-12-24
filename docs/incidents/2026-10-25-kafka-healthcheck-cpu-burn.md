@@ -27,7 +27,7 @@ launches a day.
 ## Root cause
 
 A JVM CLI used as a frequent healthcheck is its own workload; every probe
-forked a full Kafka client JVM against a 2 vCPU box.
+forked a full Kafka client JVM on a small machine.
 
 ## Fix
 

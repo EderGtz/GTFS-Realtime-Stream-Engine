@@ -196,12 +196,12 @@ These improvements are done before deployment (Phase 6) so the system ships with
 
 **Goal: Deploy the project somewhere that stays up, and let it actually collect real history.**
 
-**Infrastructure:** Hetzner CX23 (2 vCPU, 4GB RAM, €4.49/mo), Ubuntu 24.04 LTS, Docker Compose.
+**Infrastructure:** one VPS running Docker Compose.
 
 **What was built:**
 - Three Dockerfiles with multi-stage builds: `ingestion-service/Dockerfile` (poller), `ingestion-service/Dockerfile.api` (API + map), `analytics-engine/Dockerfile` (analytics). The Node.js images generate protobuf bindings during build (the `src/generated/` directory is gitignored). The Python image uses `uv` with `--no-install-project` for dependency layer caching.
 - `docker-compose.yml` expanded with all six services: MongoDB (pinned to 7.0 for kernel 6.19 compat), Kafka (KRaft, heap capped at 256MB), Kafka UI, ingestion, API, and analytics. Shared environment via YAML anchor (`x-common-env`). Ports: Kafka/MongoDB/Kafka UI on `127.0.0.1`, API on `0.0.0.0:3000`.
-- Resource limits: Kafka JVM heap at 256MB, MongoDB WiredTiger cache at 256MB. Total observed footprint: ~2.8GB of 3.7GB available.
+- Resource limits: Kafka JVM heap at 256MB, MongoDB WiredTiger cache at 256MB.
 - UFW firewall: only SSH (22) and API (3000) open.
 - `restart: unless-stopped` on all application services with `depends_on: condition: service_healthy` for startup ordering.
 
@@ -214,15 +214,10 @@ These improvements are done before deployment (Phase 6) so the system ships with
 **Full deployment runbook:** `docs/phase6-deployment-guide.md`
 
 **Acceptance criteria:**
-- [x] Full stack deployed via Docker Compose on a VPS (Hetzner CX23)
+- [x] Full stack deployed via Docker Compose on a VPS
 - [x] Pipeline running continuously and unattended since 2026-09-25
 - [x] CI runs the complete test suite (all phases) on every push
-- [x] README updated with live deployment info and real resource numbers
-
-#### Live Demo
-
-![Phase 6 terminal](img/phase6_ssh.png)
-*Terminal showing docker stats on the production server.*
+- [x] README updated with live deployment info
 
 ---
 
@@ -291,7 +286,7 @@ flowchart TD
     end
 
     subgraph P6["Phase 6 — Production Deployment"]
-        DEPLOY["Docker Compose\nHetzner CX23\nrunning 24/7"]
+        DEPLOY["Docker Compose\non a VPS\nrunning 24/7"]
         CI["CI: full test suite\non every push"]
     end
 

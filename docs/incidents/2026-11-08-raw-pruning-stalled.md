@@ -20,11 +20,11 @@ and the disk climbed from about 80% to 90% in five days.
   `PermissionError: [Errno 13] Permission denied` on raw `.ndjson.gz` files,
   ending in `WARNING: pass complete with N failing day(s)`. Compaction itself
   keeps working (parquet output was fine), so the failure mode is quiet.
-- **2026-11-13 17:50**: disk check finds 90% used / 3.8 GB free; the error
+- **2026-11-13 17:50**: disk check finds 90% used; the error
   pattern in the compactor log identifies the regression. Fix applied the same
   hour: the compactor now runs as uid 10001 (the archiver's uid), the archive
   tree is chowned to match, and the stalled days are deleted on the next
-  pass (6 days, 144 files, verified). Disk recovered to 80% (7.5 GB free)
+  pass (6 days, 144 files, verified). Disk recovered to 80%
   after a build-cache prune.
 
 ## Evidence

@@ -26,7 +26,7 @@ Every file follows the same shape:
 |---|---|---|
 | [2026-10-05-mongodb-missing-restart-policy.md](2026-10-05-mongodb-missing-restart-policy.md) | SEV1 (crash-loop after reboot) | fixed |
 | [2026-10-05-api-latency-missing-indexes.md](2026-10-05-api-latency-missing-indexes.md) | SEV2 (10 s searches) | fixed |
-| [2026-10-05-analytics-memory-blowup.md](2026-10-05-analytics-memory-blowup.md) | SEV2 (1.5 GB RSS on a 4 GB host) | fixed |
+| [2026-10-05-analytics-memory-blowup.md](2026-10-05-analytics-memory-blowup.md) | SEV2 (1.5 GB RSS on a small host) | fixed |
 | [2026-10-24-empty-history-scare.md](2026-10-24-empty-history-scare.md) | none (no data loss; UX bug) | fixed |
 | [2026-10-24-route-id-case-sensitivity.md](2026-10-24-route-id-case-sensitivity.md) | SEV3 (search returns 0) | fixed |
 | [2026-10-25-kafka-healthcheck-cpu-burn.md](2026-10-25-kafka-healthcheck-cpu-burn.md) | SEV2 (one core burned 24/7) | fixed |

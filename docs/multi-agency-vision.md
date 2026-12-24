@@ -314,5 +314,5 @@ cap download size, extraction size, and time.
    hypothetical: a working GTFS-RT endpoint, validated as described
    above, and someone who would use the combined output.
 2. **The memory budget allows it.** The analytics engine's static
-   lookups already take most of the 4 GB VPS. Either the columnar
+   lookups already take a large share of the server's memory. Either the columnar
    representation (section 6) lands first, or the server is resized.

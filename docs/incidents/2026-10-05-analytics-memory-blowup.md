@@ -1,11 +1,11 @@
-# Analytics engine RAM blowup: 1.5 GB RSS on a 4 GB host
+# Analytics engine RAM blowup: 1.5 GB RSS on a small host
 
 **Date:** 2026-10-05 (fixed through October) · **Severity:** SEV2 · **Status:** fixed
 **Components:** `analytics-engine` (`gtfs_static/loader.py`)
 
 ## Summary
 
-`gtfs_analytics` held 1.48 GiB RSS (about 40% of server RAM) at 0.5% CPU,
+`gtfs_analytics` held 1.48 GiB RSS at 0.5% CPU,
 forcing swap and squeezing Mongo's cache. The 141 MB `stop_times.txt` ballooned
 past 1 GB as a Python dict of per-row dataclass objects.
 
@@ -30,7 +30,7 @@ past 1 GB as a Python dict of per-row dataclass objects.
 ## Root cause
 
 Python per-object memory overhead over a row-expanded lookup. The design
-traded RAM for lookup speed and lost on a 4 GB host.
+traded RAM for lookup speed and lost on a small host.
 
 ## Fix
 
@@ -45,5 +45,4 @@ restructured).
 ## Alert that would have caught it
 
 The daily ops report's RAM/swap baselines (analytics 300 to 600 MB, swap under
-400 MB) plus `dmesg | grep -i oom` checks. The host had OOM pressure before
-the 2 GB swap was added.
+400 MB) plus `dmesg | grep -i oom` checks.

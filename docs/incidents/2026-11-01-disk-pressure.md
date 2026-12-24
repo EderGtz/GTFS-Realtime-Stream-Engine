@@ -1,4 +1,4 @@
-# Disk pressure: 84% on a 38 GB disk (two episodes)
+# Disk pressure: 84% full (two episodes)
 
 **Dates:** 2026-10-25 (79% → 63%), 2026-11-01 (84% → 70%) · **Severity:** SEV2 · **Status:** fixed (parquet retention landed 2026-11-24)
 **Components:** Docker (build cache, volumes), Kafka segments, Mongo, parquet archive
@@ -26,13 +26,13 @@ one landed on 2026-11-24 (see Fix).
    volume 6.1 GB → ~2 GB over two days).
 3. **Mongo unbounded growth**: see `2026-11-01-mongo-unbounded-growth.md`.
 4. **Parquet** ~100 MB/day (24 zstd files/day): grows forever, 1.2 GB by
-   Nov 3. ~3–4 weeks of headroom per Nov 4 reading.
+   Nov 3.
 - False alarm recorded and corrected: raw NDJSON pruning *was* working (7-day
   grace from compaction, deletion began ~Nov 5–6).
 
 ## Root cause
 
-No single runaway: four bounded-but-unbounded-by-policy producers on a 38 GB
+No single runaway: four bounded-but-unbounded-by-policy producers on one
 disk, plus repeat-build cache that only `docker builder prune` reclaims.
 
 ## Fix

@@ -1,7 +1,7 @@
 # Retrospective: GTFS Realtime Stream Engine
 
 *Closing notes, 2026-11-24. 60 days in production, 19 incident postmortems,
-5 SEV1s, one €4.49/month server.*
+5 SEV1s, one small server.*
 
 ## What this was
 
@@ -10,7 +10,7 @@ Protobuf), decouples ingestion from processing with Kafka, computes its own
 schedule-deviation and bunching metrics in Python, persists to MongoDB +
 PostgreSQL, and serves a REST API plus a Leaflet map. Six layers, all custom
 code except the broker and the databases. It ran for 60 days on a single
-Hetzner CX23, ingesting ~2.7M vehicle pings per day — roughly 160M over the
+VPS, ingesting ~2.7M vehicle pings per day — roughly 160M over the
 full run (94.2M+ preserved verbatim in the archive; the ≈ covers the weeks
 before the archive tier existed, since the Kafka topic itself was rebuilt
 once mid-run).
@@ -51,7 +51,7 @@ delete path, which nothing exercises in tests.
 
 **Capacity is a policy, not a number.** Four individually "bounded"
 accumulators — Docker build cache, Kafka segments, an unbounded Mongo
-collection, and the Parquet archive — took a 38 GB disk to 90% twice. Each
+collection, and the Parquet archive — took the disk to 90% twice. Each
 one had a reason to grow and none had a policy to stop. Retention, TTLs and
 log rotation are part of the write path, not later chores. This is the class
 of problem that only shows up after weeks of uptime, which is exactly when
@@ -155,8 +155,8 @@ deletion failures are silent until a disk fills.*
   test exists now and is one of the most valuable files in the repo. Service
   days, 23/25-hour days and midnight rollovers should be fixtures from the
   start of anything transit- or schedule-shaped.
-- **Budget disk like it's the scarce resource it is.** 38 GB sounded like a
-  lot for "some logs and JSON". Every GB should map to a named producer with
+- **Budget disk like it's the scarce resource it is.** The disk looked
+  ample for "some logs and JSON". Every GB should map to a named producer with
   a named policy. (Also: `docker builder prune` is not optional when you
   deploy with `--build`.)
 - **Keep the postmortem habit.** Two paragraphs and a timeline is enough.
@@ -175,7 +175,6 @@ deletion failures are silent until a disk fills.*
 | Incident postmortems | 19 (5 × SEV1) | `docs/incidents/` |
 | Last hands-on fix | 2026-11-13 | raw-pruning incident |
 | Unattended at the end | 11 days untouched | same |
-| Cost | €4.49/mo | Hetzner CX23 |
 
 The ~160M lifetime figure is an extrapolation (~2.7M/day × 60 days) and I
 label it as one: the exact count is unrecoverable because the Kafka topic was

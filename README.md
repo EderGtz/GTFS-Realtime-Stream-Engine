@@ -7,7 +7,7 @@
 >   ingestion → Kafka → Python analytics (schedule deviation + bunching) →
 >   MongoDB/PostgreSQL → Express API + Leaflet map. Six layers, all custom code.
 > - **Ran 60 days in production** (2026-09-25 → 2026-11-24) on a single
->   €4.49/mo Hetzner VPS with nobody watching it: ~2.7M vehicle pings/day,
+>   small VPS with nobody watching it: ~2.7M vehicle pings/day,
 >   ≈160M processed in total, and the last hands-on fix was 2026-11-13 —
 >   the final 11 days ran untouched.
 > - **Operated it like production:** 19 incident postmortems, a
@@ -35,26 +35,11 @@ The pipeline itself is the core product. It runs continuously against live MBTA 
 
 ## Live Deployment
 
-The full stack is deployed on a Hetzner CX23 (2 vCPU, 4GB RAM, €4.49/mo) running eight containers via Docker Compose — the five app containers built from this repo's five Dockerfiles, plus MongoDB, PostgreSQL and Kafka (upstream images). The pipeline has been running unattended since 2026-09-25.
+The full stack runs on a single small VPS as eight Docker Compose containers — the five app containers built from this repo's five Dockerfiles, plus MongoDB, PostgreSQL and Kafka (upstream images). The pipeline has been running unattended since 2026-09-25.
 
 **Access:**
 - Map: http://157.90.113.98:3000/map
 - API: http://157.90.113.98:3000/v1/status/live
-
-**Observed steady-state resource usage** (measured 2026-11-02):
-
-| Container     | RAM (steady) | Limit / cap |
-|---------------|--------------|-------------|
-| analytics     | ~475 MB      | 2g `mem_limit` |
-| kafka         | ~485 MB      | 256 MB JVM heap |
-| mongodb       | ~680 MB      | 768 MB WiredTiger cache (0.75 GB) |
-| api           | ~55 MB       | — |
-| ingestion     | ~55 MB       | — |
-| archive-compactor | ~30 MB   | 256m `mem_limit` |
-| postgres      | ~25 MB       | — |
-| archive       | ~15 MB       | 256m `mem_limit` |
-
-About 1.8 GB of the 3.7 GB available to containers. The analytics engine's reload peak (~1.15 GB holding old and new lookups at once) is why its limit is 2g — see Known Limitations.
 
 For the full deployment runbook, see `docs/phase6-deployment-guide.md`.
 
@@ -140,7 +125,7 @@ see [`docs/archive-consumer.md`](docs/archive-consumer.md):
 | Serving API | TypeScript, Node.js, Express | REST endpoint exposing computed metrics |
 | Archive | Go, `segmentio/kafka-go` | Second consumer group (`archive-group`): write raw messages verbatim to NDJSON.gz — [`docs/archive-consumer.md`](docs/archive-consumer.md) |
 | Archive Compactor | Python 3.12, DuckDB, `pyarrow` | Daily batch: fold closed NDJSON.gz days into zstd Parquet, verify, then delete raw — [`docs/archive-consumer.md`](docs/archive-consumer.md) |
-| Runtime | Docker Compose, Hetzner CX23 VPS | Full stack running 24/7 on a single server |
+| Runtime | Docker Compose on a VPS | Full stack running 24/7 on a single server |
 
 **Why two databases (deliberate split, not a half-finished migration):** the live
 layer is upsert-heavy and geospatial — MongoDB's 2dsphere indexes serve the map
@@ -186,7 +171,7 @@ Each route has its live figures and up to 14 days of hourly history. The freshne
 
 ### Phase 6 — Production Deployment
 
-Deployed on Hetzner CX23 via Docker Compose: eight containers — the five app services built from this repo's five Dockerfiles (multi-stage builds), plus MongoDB, PostgreSQL and Kafka on upstream images. MongoDB pinned to 7.0 (kernel 6.19 compat). Resource limits: Kafka 256MB heap, MongoDB 768MB cache (0.75 GB). UFW firewall (its actual scope is documented in the runbook). Running unattended since 2026-09-25. Observability is layered: a Healthchecks.io dead-man's switch on the poller (one ping per successful cycle — silence is the alarm) plus data-level alerts on matched-ping ratio (below 50% for 30 minutes) and hourly deviation volume vs the same hour last week, which is what would have caught the Nov 2026 matching-stage incident that a poller-only heartbeat missed.
+Deployed on a VPS via Docker Compose: eight containers — the five app services built from this repo's five Dockerfiles (multi-stage builds), plus MongoDB, PostgreSQL and Kafka on upstream images. MongoDB pinned to 7.0 (kernel 6.19 compat). Resource limits: Kafka 256MB heap, MongoDB 768MB cache (0.75 GB). UFW firewall (its actual scope is documented in the runbook). Running unattended since 2026-09-25. Observability is layered: a Healthchecks.io dead-man's switch on the poller (one ping per successful cycle — silence is the alarm) plus data-level alerts on matched-ping ratio (below 50% for 30 minutes) and hourly deviation volume vs the same hour last week, which is what would have caught the Nov 2026 matching-stage incident that a poller-only heartbeat missed.
 
 Full runbook: [`docs/phase6-deployment-guide.md`](docs/phase6-deployment-guide.md)
 
@@ -387,7 +372,7 @@ GTFS-Realtime-Stream-Engine/
 | Document | Description |
 |---|---|
 | [`docs/phases.md`](docs/phases.md) | Detailed implementation notes, acceptance criteria, and testing breakdowns for each build phase (1–6). Also contains the Architecture Decision Records (ADRs). |
-| [`docs/phase6-deployment-guide.md`](docs/phase6-deployment-guide.md) | Production deployment runbook for the Hetzner CX23 — Docker Compose setup, resource limits, UFW firewall, issues encountered, and step-by-step deploy commands. |
+| [`docs/phase6-deployment-guide.md`](docs/phase6-deployment-guide.md) | Production deployment runbook — Docker Compose setup, resource limits, UFW firewall, issues encountered, and step-by-step deploy commands. |
 | [`docs/guarantees.md`](docs/guarantees.md) | System guarantees and documented tradeoffs — delivery semantics, persistence strategy, ordering guarantees, and what happens during failures. |
 | [`docs/analyticsEngineProcessingCycle.md`](docs/analyticsEngineProcessingCycle.md) | Explains how the analytics engine's consumer loop works — time-windowed batching, overlap strategy, commit gating, and the lifecycle of a processing window. |
 | [`docs/kafkaIntegrationTestExplanation.md`](docs/kafkaIntegrationTestExplanation.md) | How the Kafka round-trip integration test works using testcontainers — spinning up a real broker, publishing, consuming, and verifying the message in CI. |

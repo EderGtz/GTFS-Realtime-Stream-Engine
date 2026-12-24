@@ -78,7 +78,7 @@ is committed and Kafka redelivers after restart. Consequences:
 
 | Decision | Why |
 |---|---|
-| `segmentio/kafka-go`, not `confluent-kafka-go` | Pure Go (no cgo/librdkafka build chain), static binary, tiny image. At MBTA volume (~40 msg/s) performance differences are irrelevant; the 4GB server matters more. |
+| `segmentio/kafka-go`, not `confluent-kafka-go` | Pure Go (no cgo/librdkafka build chain), static binary, tiny image. At MBTA volume (~40 msg/s) performance differences are irrelevant; a small memory footprint matters more. |
 | Verbatim NDJSON, no envelope | Pure I/O: the writer appends bytes it never looks at, so nothing in this service can alter data. Each line is replayable to Kafka as-is and readable with `zcat`/`jq`/`tail -f`. An offset/partition envelope was rejected as transformation creep. |
 | Partition by write time (UTC) | No per-message parsing; rotation is just the clock. Event-time partitioning would require parsing every message and reopening old files for late arrivals. Trade-off: a manual `earliest` backfill lands 72h of history into the *current* hour's file. |
 | Hourly rotation | ~43MB/hour raw at MBTA volume — big enough to avoid the small-files/inode problem many tiny archives hit, small enough for `zgrep`/DuckDB to target a day. |
@@ -110,8 +110,7 @@ mkdir -p data/archive && sudo chown 10001:10001 data/archive
 `KAFKA_BROKERS` (mandatory), `KAFKA_TOPIC`, `KAFKA_GROUP_ID`, `ARCHIVE_DIR`,
 `ARCHIVE_AUTO_OFFSET_RESET`.
 
-**Disk budget:** ~43MB/hour raw, ~150-250MB/day gzipped. On the 40GB Hetzner
-disk that is months of headroom. Both tiers are pruned by the compactor: raw
+**Disk budget:** ~43MB/hour raw, ~150-250MB/day gzipped. Both tiers are pruned by the compactor: raw
 files after verify-then-delete (grace `COMPACT_KEEP_RAW_DAYS`), compacted
 Parquet days after `PARQUET_KEEP_DAYS` — see the tiering section below.
 

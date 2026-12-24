@@ -18,26 +18,17 @@
 9. [Security](#9-security)
 10. [Known Issues Encountered](#10-known-issues-encountered)
 11. [Troubleshooting](#11-troubleshooting)
-12. [Cost](#12-cost)
 
 ---
 
 ## 1. Infrastructure
 
-### Hetzner CX23
+### A single small VPS
 
-Selected for its 4GB RAM, which comfortably accommodates the JVM heap
-(Kafka), WiredTiger cache (MongoDB), pandas DataFrames (analytics
-engine), and two Node.js processes without OOM risk. The 2 vCPUs handle
-the concurrent Kafka consumer + analytics pipeline without contention.
-At €4.49/month it undercuts comparable offerings from DigitalOcean
-($6/mo for 1GB) and Linode ($5/mo for 1GB).
-
-### Ubuntu 24.04 LTS
-
-Chosen for broadest package compatibility and long-term support. The
-Docker installation uses Docker's official APT repository, not Ubuntu's
-snap package, to avoid the snap-specific quirks with Docker Compose.
+One server runs the whole stack. That is why memory limits are explicit
+(section 4) and why images are built one at a time. Docker comes from its
+official APT repository, not from the distribution's snap package, whose
+confinement breaks some Docker Compose features.
 
 ### No domain, no TLS
 
@@ -57,7 +48,7 @@ browser badge becomes a concern.
 # Generate ed25519 key pair
 ssh-keygen -t ed25519 -C "example@example.com"
 
-# Add public key to Hetzner during server creation
+# Add the public key while creating the server
 cat ~/.ssh/id_ed25519.pub
 ```
 
@@ -125,7 +116,7 @@ deploy — `npm run dev` uses `tsx` which bypasses the build entirely.
 
 ## 4. Resource Limits
 
-The CX23's 4GB must accommodate eight containers plus the OS. Without
+The host is small and runs eight containers plus the OS. Without
 explicit limits, Kafka's JVM defaults to ~1GB heap and MongoDB's
 WiredTiger cache defaults to ~50% of available RAM.
 
@@ -134,20 +125,6 @@ WiredTiger cache defaults to ~50% of available RAM.
 | Kafka JVM heap  | 256MB (`-Xmx`)  | Single-node, low-throughput topic; 1GB default is wasteful |
 | MongoDB cache   | 768MB (0.75 GB) | WiredTiger cache should cover the hottest working set (indexes + frequently-read documents); revisit when collection sizes change |
 | Analytics engine| 2g `mem_limit`  | ~475 MiB steady; a GTFS-static reload peaks ~1.15 GB holding old and new lookups at once (README Known Limitations) |
-
-**Observed steady-state memory** (measured 2026-11-02):
-
-| Container     | RAM      |
-|---------------|----------|
-| analytics     | ~475 MB  |
-| kafka         | ~485 MB  |
-| mongodb       | ~680 MB  |
-| api           | ~55 MB   |
-| ingestion     | ~55 MB   |
-| compactor     | ~30 MB   |
-| postgres      | ~25 MB   |
-| archive       | ~15 MB   |
-| **Total**     | **~1.8 GB** (of 3.7 GB available) |
 
 ---
 
@@ -206,7 +183,7 @@ provides.
 ## 6. Deployment
 
 ```bash
-ssh deployer@157.90.113.98
+ssh deployer@<server>
 cd ~/workspace/GTFS-Realtime-Stream-Engine
 
 # First deploy
@@ -307,7 +284,7 @@ rm -r "$dir"
 To cut access at once, delete that line from `authorized_keys`.
 
 `DEPLOY_KNOWN_HOSTS` pins the server's host key. It changes only if the server
-is rebuilt; compare the new fingerprint through the Hetzner console before
+is rebuilt; compare the new fingerprint through the provider's console before
 storing it.
 
 ---
@@ -328,7 +305,7 @@ docker compose exec mongodb mongosh --eval "use gtfs_realtime; db.schedule_devia
 docker stats --no-stream
 
 # Map loading in browser
-# http://157.90.113.98:3000/map
+# http://<server>:3000/map
 ```
 
 The API returns data after the analytics engine completes at least one
@@ -498,19 +475,6 @@ dmesg | grep -i oom
 docker stats --no-stream
 ```
 
-The 4GB CX23 has headroom (steady state ~1.8 GB — see Resource Limits).
-If an OOM does occur, `docker stats --no-stream` shows which container
+If an OOM occurs, `docker stats --no-stream` shows which container
 grew; the analytics engine's GTFS-static reload peak is the known large
 consumer.
-
----
-
-## 12. Cost
-
-| Item              | Monthly cost     |
-|-------------------|------------------|
-| Hetzner CX23      | €4.49 (~$4.90)   |
-| Domain            | $0 (using IP)    |
-| TLS               | $0 (plain HTTP)  |
-| MBTA API key      | $0 (public feed) |
-| **Total**         | **~€4.49/month** |
