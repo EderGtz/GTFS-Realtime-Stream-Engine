@@ -391,7 +391,7 @@ save_container_logs() {
 
 build_services() {
     local service
-    # One at a time: the server has about 1 GB of free RAM.
+    # One at a time, to keep the peak memory of a build low.
     for service in "$@"; do
         log "Building $service."
         docker compose build "$service" || fail "$EXIT_FAILED" "The build of $service failed."
