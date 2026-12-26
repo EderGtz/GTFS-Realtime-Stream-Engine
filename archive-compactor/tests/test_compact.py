@@ -528,3 +528,122 @@ def test_delete_noop_without_parquet_output(tmp_path: Path):
 
     assert delete_raw_day(tmp_path, DAY, keep_raw_days=0, now=NOW) == ()
     assert raw_files(tmp_path, DAY) == ["00.ndjson.gz"]
+
+
+# Bad lines: they never block the day, and they are never lost
+
+# What an old consumer left when it restarted after a crash in mid-write: half a
+# record with the next one glued to it.
+MERGED_LINE = FULL_LINE[:40] + NULL_LINE
+MALFORMED_LINES = [MERGED_LINE, FULL_LINE[:25], '"', '"quoted', "\x00\x00", "not json"]
+
+# Bytes that no Parquet text column can hold.
+UNREADABLE_LINES = [
+    b'{"stop":"\xc3' + FULL_LINE.encode(),  # cut inside a character
+    b"\xff\xfe",
+    b"a\x01b",
+    b"a\rb",
+    b"x" * 2_000_000,
+]
+
+
+def write_raw_hour(tmp_path: Path, hour: str, lines: list[bytes]) -> None:
+    """Gzip arbitrary bytes, one line each, into the test day."""
+    day_dir = tmp_path / DAY
+    day_dir.mkdir(exist_ok=True)
+    with gzip.open(day_dir / f"{hour}.ndjson.gz", "wb") as f:
+        f.writelines(line + b"\n" for line in lines)
+
+
+def test_malformed_lines_are_kept_as_raw_rows(tmp_path: Path):
+    lines = [MALFORMED_LINES[-1], FULL_LINE, *MALFORMED_LINES[:-1], NULL_LINE]
+    build_day(tmp_path, DAY, {"00": lines})
+
+    result = compact_day(tmp_path, DAY)
+
+    assert result.source_lines == result.parquet_rows == len(lines)
+    assert result.malformed_lines == len(MALFORMED_LINES)
+    assert result.unreadable_lines == 0
+    assert read_raw(tmp_path, DAY) == sorted(lines)
+
+    table = pq.read_table(str(tmp_path / "parquet" / f"date={DAY}"))
+    merged = table.filter(pa.compute.equal(table["raw"], MERGED_LINE)).to_pylist()[0]
+    assert {name for name, value in merged.items() if value is not None} == {"raw"}
+
+
+def test_malformed_first_line_with_a_quote_stays_identical(tmp_path: Path):
+    """CSV quoting must not eat the quotes of a line that starts with one."""
+    build_day(tmp_path, DAY, {"00": ['"quoted"', FULL_LINE]})
+    compact_day(tmp_path, DAY)
+    assert read_raw(tmp_path, DAY) == sorted(['"quoted"', FULL_LINE])
+
+
+def test_unreadable_lines_go_to_a_side_file(tmp_path: Path):
+    good = [FULL_LINE.encode(), NULL_LINE.encode()]
+    write_raw_hour(tmp_path, "00", [good[0], *UNREADABLE_LINES, good[1]])
+    write_raw_hour(tmp_path, "01", good)
+
+    result = compact_day(tmp_path, DAY)
+
+    assert result.source_lines == len(UNREADABLE_LINES) + 4
+    assert result.parquet_rows == 4
+    assert result.unreadable_lines == len(UNREADABLE_LINES)
+
+    output_dir = tmp_path / "parquet" / f"date={DAY}"
+    assert sorted(p.name for p in output_dir.iterdir()) == [
+        "00.parquet",
+        "01.parquet",
+        "_00.unreadable.ndjson.gz",
+    ]
+    with gzip.open(output_dir / "_00.unreadable.ndjson.gz", "rb") as f:
+        assert f.read() == b"".join(line + b"\n" for line in UNREADABLE_LINES)
+    # The side file does not get in the way of reading the day as a dataset.
+    assert pq.read_table(str(output_dir)).num_rows == 4
+
+
+def test_hour_with_only_unreadable_lines(tmp_path: Path):
+    write_raw_hour(tmp_path, "00", [b"\xff"])
+
+    result = compact_day(tmp_path, DAY)
+
+    assert (result.source_lines, result.parquet_rows) == (1, 0)
+    assert verify_counts(tmp_path, DAY) is True
+
+
+def test_raw_with_bad_lines_is_deleted_once_all_are_accounted_for(tmp_path: Path):
+    write_raw_hour(
+        tmp_path, "00", [FULL_LINE.encode(), MERGED_LINE.encode(), *UNREADABLE_LINES]
+    )
+    compact_day(tmp_path, DAY)
+
+    assert verify_counts(tmp_path, DAY) is True
+    assert len(delete_raw_day(tmp_path, DAY, keep_raw_days=0, now=NOW)) == 1
+
+
+@pytest.mark.parametrize("damage", ["missing", "truncated"])
+def test_raw_is_kept_when_the_side_file_is_damaged(tmp_path: Path, damage: str):
+    write_raw_hour(tmp_path, "00", [FULL_LINE.encode(), *UNREADABLE_LINES])
+    compact_day(tmp_path, DAY)
+
+    side_file = tmp_path / "parquet" / f"date={DAY}" / "_00.unreadable.ndjson.gz"
+    if damage == "missing":
+        side_file.unlink()
+    else:
+        side_file.write_bytes(side_file.read_bytes()[:-9])
+
+    with pytest.raises(VerificationError):
+        delete_raw_day(tmp_path, DAY, keep_raw_days=0, now=NOW)
+    assert raw_files(tmp_path, DAY) == ["00.ndjson.gz"]
+
+
+def test_multi_member_gzip_is_read_whole(tmp_path: Path):
+    """The consumer adds a gzip member when the clock steps back into an hour."""
+    day_dir = build_day(tmp_path, DAY, {"00": [FULL_LINE]})
+    with gzip.open(day_dir / "00.ndjson.gz", "ab") as f:
+        f.write(NULL_LINE.encode() + b"\n")
+
+    result = compact_day(tmp_path, DAY)
+
+    assert result.source_lines == result.parquet_rows == 2
+    assert read_raw(tmp_path, DAY) == sorted([FULL_LINE, NULL_LINE])
+    assert verify_counts(tmp_path, DAY) is True

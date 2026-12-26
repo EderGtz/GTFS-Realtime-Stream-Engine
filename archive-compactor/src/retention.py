@@ -26,6 +26,14 @@ from pathlib import Path
 from eligibility import PARQUET_DIR_NAME, PARQUET_DIR_PREFIX
 
 
+def is_past_retention(day: str, keep_days: int, now: datetime) -> bool:
+    """True when ``prune_parquet_days`` would delete this ``YYYY-MM-DD`` day."""
+    if keep_days <= 0:
+        return False
+    day_start = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=UTC)
+    return day_start <= _as_utc(now) - timedelta(days=keep_days)
+
+
 def prune_parquet_days(
     root: Path,
     keep_days: int,
@@ -49,14 +57,12 @@ def prune_parquet_days(
         return ()
 
     root = Path(root)
-    now = _as_utc(now or datetime.now(UTC))
-    cutoff = now - timedelta(days=keep_days)
+    now = now or datetime.now(UTC)
 
     pruned: list[str] = []
     for entry in _date_dirs(root):
         day = entry.name[len(PARQUET_DIR_PREFIX) :]
-        day_start = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=UTC)
-        if day_start <= cutoff:
+        if is_past_retention(day, keep_days, now):
             shutil.rmtree(entry)
             pruned.append(day)
 

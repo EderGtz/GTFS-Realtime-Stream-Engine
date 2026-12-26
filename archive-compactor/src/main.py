@@ -27,10 +27,10 @@ import sys
 import time
 from datetime import UTC, datetime, timedelta
 
-from compact import VerificationError, compact_day, delete_raw_day
+from compact import CompactResult, VerificationError, compact_day, delete_raw_day
 from config import AppConfig
 from eligibility import PARQUET_DIR_NAME, PARQUET_DIR_PREFIX, eligible_days
-from retention import prune_parquet_days
+from retention import is_past_retention, prune_parquet_days
 
 logger = logging.getLogger("archive-compactor")
 
@@ -64,20 +64,52 @@ def _compacted_days(archive_dir) -> list[str]:
     return sorted(days)
 
 
+def _days_to_compact(config: AppConfig, now: datetime) -> list[str]:
+    """Eligible days whose Parquet would survive this same pass.
+
+    A day past the retention window would be compacted and pruned again on every
+    pass. Its raw files were never verified, so they are left for a person to
+    decide on instead of being deleted.
+    """
+    days = eligible_days(config.archive_dir, now, config.compact_min_age_hours)
+    expired = [
+        day for day in days if is_past_retention(day, config.parquet_keep_days, now)
+    ]
+    if expired:
+        logger.warning(
+            "not compacting %d day(s) past the %d-day retention, raw files kept: %s",
+            len(expired),
+            config.parquet_keep_days,
+            ", ".join(expired),
+        )
+    return [day for day in days if day not in expired]
+
+
+def _log_compacted(result: CompactResult) -> None:
+    logger.info(
+        "compacted %s: %d source line(s) -> %d Parquet row(s)",
+        result.day,
+        result.source_lines,
+        result.parquet_rows,
+    )
+    if result.malformed_lines or result.unreadable_lines:
+        logger.warning(
+            "bad lines in %s: %d not JSON (kept in the raw column), "
+            "%d unreadable (kept in _HH.unreadable.ndjson.gz)",
+            result.day,
+            result.malformed_lines,
+            result.unreadable_lines,
+        )
+
+
 def run_once(config: AppConfig, now: datetime) -> int:
     """One full pass. Returns the number of days that failed (0 == all good)."""
     failures = 0
 
     # Compact every eligible day: old, fully-gzipped, not-yet-compacted
-    for day in eligible_days(config.archive_dir, now):
+    for day in _days_to_compact(config, now):
         try:
-            result = compact_day(config.archive_dir, day)
-            logger.info(
-                "compacted %s: %d source line(s) -> %d Parquet row(s)",
-                day,
-                result.source_lines,
-                result.parquet_rows,
-            )
+            _log_compacted(compact_day(config.archive_dir, day))
         except Exception:
             # the day stays eligible so the next pass retries it
             logger.exception("compaction failed for %s", day)

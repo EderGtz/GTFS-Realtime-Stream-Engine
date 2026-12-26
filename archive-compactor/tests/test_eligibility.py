@@ -146,3 +146,26 @@ def test_returns_sorted_multiple_days(tmp_path: Path):
     make_day(tmp_path, THREE_DAYS_AGO, CLEAN_FILES)
     # Creation order and directory listing order must not leak through.
     assert eligible_days(tmp_path, NOW) == [THREE_DAYS_AGO, TWO_DAYS_AGO]
+
+
+# ── Configurable age and empty days ──────────────────────────────────────────
+
+
+def test_min_age_hours_is_respected(tmp_path: Path):
+    """36h, 60h and 84h old days against other minimum ages than the default."""
+    for day in (YESTERDAY, TWO_DAYS_AGO, THREE_DAYS_AGO):
+        make_day(tmp_path, day)
+    assert eligible_days(tmp_path, NOW, min_age_hours=24) == [
+        THREE_DAYS_AGO,
+        TWO_DAYS_AGO,
+        YESTERDAY,
+    ]
+    assert eligible_days(tmp_path, NOW, min_age_hours=84) == [THREE_DAYS_AGO]
+    assert eligible_days(tmp_path, NOW, min_age_hours=85) == []
+
+
+def test_day_without_hourly_files_excluded(tmp_path: Path):
+    """The dir that stays after its raw files are deleted is not work to do."""
+    make_day(tmp_path, TWO_DAYS_AGO, files=[])
+    make_day(tmp_path, THREE_DAYS_AGO, files=["05.ndjson.gz.corrupt-1"])
+    assert eligible_days(tmp_path, NOW) == []
