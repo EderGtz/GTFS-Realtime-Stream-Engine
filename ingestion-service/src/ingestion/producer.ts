@@ -65,23 +65,23 @@ export async function setupKafka() {
 
 /**
  * - ingested_at tells feed freshness, transport latency, and processing lag.
- * - agency_id avoids a future migration when adding providers.
+ * - agency_id separates feeds that share the topic; their vehicle ids overlap.
  */
 export async function publishTelemetries(
-    validTelemetries: Array<IVehicleTelemetry>
+    validTelemetries: Array<IVehicleTelemetry>,
+    agencyId: string
 ): Promise<{ published: number }> {
 
     if (validTelemetries.length === 0) return { published: 0 };
 
     const ingestedAt = new Date().toISOString();
 
-    // agency_id is currently fixed to mbta; multi-agency support is future work.
     await producer.send({
         topic: config.kafka.topic,
         messages: validTelemetries.map(t => ({
             key: t.vehicle_id, // partitions by vehicle
             value: JSON.stringify({
-                agency_id: "mbta",
+                agency_id: agencyId,
                 ...t,
                 ingested_at: ingestedAt
             }),

@@ -164,7 +164,7 @@ describeIfDocker('Kafka Integration: Roundtrip (testcontainers)', () => {
             }).catch(reject);
         });
 
-        await publishTelemetries([mockTelemetry]);
+        await publishTelemetries([mockTelemetry], 'mbta');
 
         const receivedMessage = await received;
 

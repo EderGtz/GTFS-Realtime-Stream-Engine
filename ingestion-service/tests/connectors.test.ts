@@ -1,8 +1,10 @@
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AxiosError } from 'axios';
 import { describe, expect, test, vi } from 'vitest';
 
-import { loadConnector, parseConnector, type Connector } from '../src/connectors/connector.js';
+import { loadConnector, loadEnabledConnectors, parseConnector, type Connector } from '../src/connectors/connector.js';
 import { createFeedUrlSource } from '../src/connectors/feedAccess.js';
 import { reportFeed } from '../src/connectors/feedReport.js';
 import type { DecodedVehiclePosition } from '../src/ingestion/decoder.js';
@@ -13,7 +15,7 @@ const ANSWER = { urlRealTime: 'https://files.test/rt?sig=1', urlStatic: 'https:/
 
 function rawConnector(overrides: Record<string, unknown> = {}): Record<string, unknown> {
     return {
-        id: 'demo', name: 'Demo', timezone: 'America/New_York',
+        id: 'demo', name: 'Demo', enabled: true, timezone: 'America/New_York',
         realtime: { vehiclePositionsUrl: 'https://demo.test/rt', pollSeconds: 15, timeoutSeconds: 10, maxPositionAgeSeconds: 300 },
         static: { url: 'https://demo.test/static' },
         auth: { type: 'none' },
@@ -28,6 +30,7 @@ describe('parseConnector', () => {
 
     test.each([
         ['an unknown time zone', { timezone: 'Mexico/Nowhere' }, 'time zone'],
+        ['a feed that does not say if it is enabled', { enabled: undefined }, '"enabled"'],
         ['a missing name', { name: '' }, '"name"'],
         ['an unknown auth type', { auth: { type: 'magic' } }, 'auth type'],
         ['plain http', { static: { url: 'http://demo.test/static' } }, 'https'],
@@ -38,6 +41,47 @@ describe('parseConnector', () => {
 
     test('rejects something that is not an object', () => {
         expect(() => parseConnector(null)).toThrow('must be an object');
+    });
+});
+
+describe('loadEnabledConnectors', () => {
+    async function directoryWith(files: Record<string, unknown>): Promise<string> {
+        const directory = await mkdtemp(join(tmpdir(), 'connectors-'));
+        for (const [name, content] of Object.entries(files)) {
+            await writeFile(join(directory, name), JSON.stringify(content));
+        }
+        return directory;
+    }
+
+    test('the repository polls only the MBTA', async () => {
+        const [mbta, ...others] = await loadEnabledConnectors(join(import.meta.dirname, '../../connectors'));
+        expect(others).toEqual([]);
+        expect(mbta).toMatchObject({
+            id: 'mbta',
+            realtime: {
+                vehiclePositionsUrl: 'https://cdn.mbta.com/realtime/VehiclePositions.pb',
+                pollSeconds: 15,
+            },
+            heartbeatEnv: 'HEALTHCHECKS_PING_URL',
+        });
+    });
+
+    test('leaves disabled feeds out', async () => {
+        const directory = await directoryWith({
+            'demo.json': rawConnector(),
+            'off.json': rawConnector({ id: 'off', enabled: false }),
+        });
+        expect((await loadEnabledConnectors(directory)).map(({ id }) => id)).toEqual(['demo']);
+    });
+
+    test('refuses a file named after another agency', async () => {
+        const directory = await directoryWith({ 'other.json': rawConnector() });
+        await expect(loadEnabledConnectors(directory)).rejects.toThrow('"demo"');
+    });
+
+    test('refuses to start with nothing to poll', async () => {
+        const directory = await directoryWith({ 'demo.json': rawConnector({ enabled: false }) });
+        await expect(loadEnabledConnectors(directory)).rejects.toThrow('No enabled connector');
     });
 });
 

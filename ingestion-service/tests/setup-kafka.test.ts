@@ -44,7 +44,6 @@ vi.mock('kafkajs', () => ({
 
 vi.mock('../src/config.js', () => ({
     config: {
-        mbta: { vehiclePositionsUrl: 'https://fake.test/VehiclePositions.pb' },
         kafka: { brokers: ['fake-broker:9092'], topic: 'raw.vehicle-positions', numPartitions: 4 },
     },
 }));

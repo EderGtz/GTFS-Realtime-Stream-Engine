@@ -28,8 +28,7 @@ describe('config lazy DB sections (B7)', () => {
         const { config } = await import('../../src/config.js');
 
         expect(config.kafka.brokers).toHaveLength(1);
-        expect(config.mbta.vehiclePositionsUrl).toContain('https://');
-        expect(typeof config.healthcheck.pingUrl).toBe('string');
+        expect(config.connectorsDir).toMatch(/connectors$/);
         expect(typeof config.api.port).toBe('number');
     });
 

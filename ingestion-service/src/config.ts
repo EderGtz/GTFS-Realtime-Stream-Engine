@@ -17,9 +17,8 @@ function envOrDefault(key: string, fallback: string): string {
 }
 
 export const config = {
-    mbta: {
-        vehiclePositionsUrl: "https://cdn.mbta.com/realtime/VehiclePositions.pb",
-    },
+    // The image sets CONNECTORS_DIR; the default is for runs from ingestion-service/.
+    connectorsDir: envOrDefault("CONNECTORS_DIR", join(process.cwd(), '..', 'connectors')),
     kafka: {
         brokers: [envOrThrow("KAFKA_BROKER")],
         topic: "raw.vehicle-positions",
@@ -36,10 +35,6 @@ export const config = {
         return {
             dsn: envOrThrow("PG_DSN"),
         };
-    },
-    healthcheck: {
-        // Empty string disables the heartbeat
-        pingUrl: envOrDefault("HEALTHCHECKS_PING_URL", ""),
     },
     api: {
         port: parseInt(envOrDefault("API_PORT", "3000"), 10),

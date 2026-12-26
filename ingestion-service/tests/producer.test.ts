@@ -29,9 +29,6 @@ vi.mock('kafkajs', () => ({
 
 vi.mock('../src/config.js', () => ({
     config: {
-        mbta: { 
-            vehiclePositionsUrl: 'https://fake.test/VehiclePositions.pb' 
-        },
         kafka: { 
             brokers: ['fake-broker:9092'], 
             topic: 'raw.vehicle-positions', 
@@ -74,7 +71,7 @@ describe('publishTelemetries', () => {
     });
 
     test('returns 0 when given an empty array', async () => {
-        const result = await publishTelemetries([]);
+        const result = await publishTelemetries([], 'mbta');
         expect(result).toEqual({ published: 0 });
         expect(mockSend).not.toHaveBeenCalled();
     });
@@ -83,12 +80,20 @@ describe('publishTelemetries', () => {
         const input = telemetry();
         const original = structuredClone(input);
 
-        await publishTelemetries([input]);
+        await publishTelemetries([input], 'mbta');
 
         expect(input).toEqual(original);
         const [sendArgs] = mockSend.mock.calls[0]!;
         const parsed = JSON.parse(sendArgs.messages[0].value);
         expect(parsed.agency_id).toBe('mbta');
+    });
+
+    test('labels every message with the agency of its feed', async () => {
+        await publishTelemetries([telemetry(), telemetry()], 'metrobus-cdmx');
+
+        const [sendArgs] = mockSend.mock.calls[0]!;
+        expect(sendArgs.messages.map((message: { value: string }) => JSON.parse(message.value).agency_id))
+            .toEqual(['metrobus-cdmx', 'metrobus-cdmx']);
     });
 
     test('uses each vehicle id as the message key', async () => {
@@ -97,14 +102,14 @@ describe('publishTelemetries', () => {
             telemetry({ vehicle_id: 'vehicle-test-002' }),
         ];
 
-        await publishTelemetries(records);
+        await publishTelemetries(records, 'mbta');
         const [sendArgs] = mockSend.mock.calls[0]!;
         expect(sendArgs.messages.map((message: { key: string }) => message.key))
             .toEqual(['vehicle-test-001', 'vehicle-test-002']);
     });
 
     test('publishes a single telemetry using the vehicle id as kafka key', async () => {
-        const result = await publishTelemetries([telemetry({ vehicle_id: 'vehicle-test-001' })]);
+        const result = await publishTelemetries([telemetry({ vehicle_id: 'vehicle-test-001' })], 'mbta');
         expect(result).toEqual({ published: 1 });
         expect(mockSend).toHaveBeenCalledTimes(1);
 
@@ -125,7 +130,7 @@ describe('publishTelemetries', () => {
             telemetry({ vehicle_id: 'vehicle-test-002' }),
             telemetry({ vehicle_id: 'vehicle-test-003' }),
         ];
-        const result = await publishTelemetries(records);
+        const result = await publishTelemetries(records, 'mbta');
 
         expect(result).toEqual({ published: 3 });
         expect(mockSend).toHaveBeenCalledTimes(1);
@@ -150,7 +155,7 @@ describe('publishTelemetries', () => {
             },
         });
 
-        await publishTelemetries([input]);
+        await publishTelemetries([input], 'mbta');
         const [sendArgs] = mockSend.mock.calls[0]!;
         const parsed = JSON.parse(sendArgs.messages[0].value);
 
@@ -171,7 +176,7 @@ describe('publishTelemetries', () => {
         vi.useFakeTimers();
         vi.setSystemTime(new Date('2026-08-07T12:35:00.123Z'));
 
-        await publishTelemetries([telemetry({ timestamp: eventTime })]);
+        await publishTelemetries([telemetry({ timestamp: eventTime })], 'mbta');
         
         const [sendArgs] = mockSend.mock.calls[0]!;
         const parsed = JSON.parse(sendArgs.messages[0].value);
@@ -187,7 +192,7 @@ describe('publishTelemetries', () => {
         mockSend.mockRejectedValue(kafkaError);
 
         await expect(
-            publishTelemetries([telemetry()]),
+            publishTelemetries([telemetry()], 'mbta'),
         ).rejects.toThrow('Kafka unavailable by the moment: connection rejected');
         expect(mockSend).toHaveBeenCalledTimes(1);
     });
@@ -201,7 +206,7 @@ describe('publishTelemetries', () => {
             publishTelemetries([
                 telemetry(),
                 telemetry(),
-            ]),
+            ], 'mbta'),
         ).rejects.toThrow('Broker unavailable');
     });
 
@@ -216,7 +221,7 @@ describe('publishTelemetries', () => {
           current_stop_sequence: null, stop_id: null, current_status: null },
     ];
 
-    await publishTelemetries(telemetries);
+    await publishTelemetries(telemetries, 'mbta');
 
     const sentMessages = mockSend.mock.calls[0]![0].messages;
     const ingestedAtValues = sentMessages.map((m: any) => JSON.parse(m.value).ingested_at);

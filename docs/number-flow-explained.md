@@ -43,7 +43,7 @@ flowchart LR
 
 ### Stage 1 — Ingestion: 789 raw pings
 
-The ingestion service polls MBTA's GTFS-Realtime feed every ~15 seconds (`BASE_INTERVAL_MS` in `poller.ts`). Each poll decodes the protobuf response, validates the pings, and publishes them to the `raw.vehicle-positions` Kafka topic.
+The ingestion service polls MBTA's GTFS-Realtime feed every ~15 seconds (`pollSeconds` in `connectors/mbta.json`). Each poll decodes the protobuf response, validates the pings, and publishes them to the `raw.vehicle-positions` Kafka topic.
 
 **789** is the count of individual vehicle-position records from a single poll cycle. It represents one snapshot of the fleet at that instant.
 

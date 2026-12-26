@@ -23,7 +23,9 @@ function defaultShouldRetry(error: AxiosError): boolean {
 }
 
 /**
- * Runs an axios request with exponential backoff retry.
+ * Runs an axios request with exponential backoff retry. `timeout` bounds each
+ * attempt as a whole: axios alone only counts idle time, so a server that
+ * sends one byte now and then could hold a request open forever.
  */
 export async function requestWithRetry<T>(
   config: AxiosRequestConfig,
@@ -40,7 +42,9 @@ export async function requestWithRetry<T>(
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      const response = await axios.request<T>(config);
+      const response = await axios.request<T>(
+        config.timeout ? { ...config, signal: AbortSignal.timeout(config.timeout) } : config
+      );
       return response.data;
     } catch (err) {
       const error = err as AxiosError;

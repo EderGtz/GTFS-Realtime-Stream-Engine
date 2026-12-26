@@ -316,6 +316,7 @@ test_paths_map_to_their_services() {
         'ingestion-service/Dockerfile|ingestion'
         'ingestion-service/package.json|ingestion api'
         'analytics-engine/src/main.py|analytics'
+        'connectors/mbta.json|ingestion analytics'
         'archive-consumer/main.go|archive'
         'archive-compactor/uv.lock|archive-compactor'
     )

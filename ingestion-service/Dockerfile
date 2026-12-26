@@ -26,8 +26,11 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
 COPY --from=builder /app/dist ./dist
+# An extra build context of docker-compose.yml: connectors/ is outside this folder.
+COPY --from=connectors *.json ./connectors/
 
 ENV NODE_ENV=production
+ENV CONNECTORS_DIR=/app/connectors
 USER node
 
 CMD ["node", "dist/src/index.js"]

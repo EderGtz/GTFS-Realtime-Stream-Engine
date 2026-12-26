@@ -266,6 +266,7 @@ mark_services_for_path() {
         analytics-engine/src/*) AFFECTED[analytics]=1 ;;
         analytics-engine/tests/* | analytics-engine/notebooks/* | analytics-engine/*.md) ;;
         analytics-engine/*) AFFECTED[analytics]=1 ;;
+        connectors/*) AFFECTED[ingestion]=1 AFFECTED[analytics]=1 ;;
         archive-consumer/*_test.go) ;;
         archive-consumer/*) AFFECTED[archive]=1 ;;
         archive-compactor/tests/*) ;;
