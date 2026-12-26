@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"compress/gzip"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -295,5 +297,212 @@ func TestWrite_BuffersUntilFlush(t *testing.T) {
 	}
 	if got := readPlain(t, path); len(got) != 1 || got[0] != `{"n":1}` {
 		t.Errorf("after Flush, file = %v, want [{\"n\":1}]", got)
+	}
+}
+
+// writeFile creates a file and its parent directories.
+func writeFile(t *testing.T, path string, data []byte) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func gzBytes(t *testing.T, content string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	if _, err := gz.Write([]byte(content)); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func assertLines(t *testing.T, got []string, want ...string) {
+	t.Helper()
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("lines = %v, want %v", got, want)
+	}
+}
+
+func assertGone(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("%s should be gone, stat err = %v", path, err)
+	}
+}
+
+// A crash in mid-write leaves half a line. The redelivered record must not be
+// glued to it.
+func TestRestart_DropsPartialLastLine(t *testing.T) {
+	longPartial := strings.Repeat("x", 3*copyBufferSize)
+	for name, tc := range map[string]struct {
+		left string
+		want []string
+	}{
+		"half a record":           {"{\"n\":1}\n{\"n\":", []string{`{"n":1}`, `{"n":2}`}},
+		"record without newline":  {"{\"n\":1}\n{\"n\":2}", []string{`{"n":1}`, `{"n":2}`}},
+		"only half a record":      {"{\"n\":", []string{`{"n":2}`}},
+		"longer than one buffer":  {"{\"n\":1}\n" + longPartial, []string{`{"n":1}`, `{"n":2}`}},
+		"complete lines are kept": {"{\"n\":0}\n{\"n\":1}\n", []string{`{"n":0}`, `{"n":1}`, `{"n":2}`}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "2026-10-07", "15.ndjson")
+			writeFile(t, path, []byte(tc.left))
+
+			w, _ := newTestWriter(t, dir, time.Date(2026, 10, 7, 15, 5, 0, 0, time.UTC))
+			if err := w.Write([]byte(`{"n":2}`)); err != nil {
+				t.Fatalf("Write: %v", err)
+			}
+			if err := w.Flush(); err != nil {
+				t.Fatalf("Flush: %v", err)
+			}
+			assertLines(t, readPlain(t, path), tc.want...)
+		})
+	}
+}
+
+// The same crash, but the restart comes when the hour is already over.
+func TestNew_DropsPartialLineBeforeGzip(t *testing.T) {
+	dir := t.TempDir()
+	stale := filepath.Join(dir, "2026-10-05", "03.ndjson")
+	writeFile(t, stale, []byte("{\"n\":1}\n{\"n\":"))
+
+	newTestWriter(t, dir, time.Date(2026, 10, 7, 15, 0, 0, 0, time.UTC))
+
+	assertLines(t, readGz(t, stale+".gz"), `{"n":1}`)
+	assertGone(t, stale)
+}
+
+// The clock steps back into an hour that was already gzipped: its new lines
+// are added to the .gz instead of being dropped with the plain file.
+func TestWrite_ClockStepBackKeepsBothParts(t *testing.T) {
+	dir := t.TempDir()
+	w, clock := newTestWriter(t, dir, time.Date(2026, 10, 7, 15, 59, 0, 0, time.UTC))
+
+	steps := []struct {
+		line string
+		next time.Duration
+	}{
+		{`{"n":1}`, 2 * time.Minute},  // 15:59
+		{`{"n":2}`, -2 * time.Minute}, // 16:01, closes hour 15
+		{`{"n":3}`, 2 * time.Minute},  // 15:59 again, closes hour 16
+		{`{"n":4}`, time.Hour},        // 16:01 again, closes hour 15 again
+		{`{"n":5}`, 0},                // 17:01, closes hour 16 again
+	}
+	for _, step := range steps {
+		if err := w.Write([]byte(step.line)); err != nil {
+			t.Fatalf("Write %s: %v", step.line, err)
+		}
+		clock.advance(step.next)
+	}
+
+	day := filepath.Join(dir, "2026-10-07")
+	assertLines(t, readGz(t, filepath.Join(day, "15.ndjson.gz")), `{"n":1}`, `{"n":3}`)
+	assertLines(t, readGz(t, filepath.Join(day, "16.ndjson.gz")), `{"n":2}`, `{"n":4}`)
+	assertGone(t, filepath.Join(day, "15.ndjson"))
+	assertGone(t, filepath.Join(day, "16.ndjson"))
+}
+
+// Leftovers of a plain file next to its .gz, in every combination.
+func TestNew_PlainNextToGz(t *testing.T) {
+	for name, tc := range map[string]struct {
+		gz, plain string
+		want      []string
+	}{
+		"new lines":                       {"{\"n\":1}\n", "{\"n\":2}\n", []string{`{"n":1}`, `{"n":2}`}},
+		"crash after adding the new ones": {"{\"n\":1}\n{\"n\":2}\n", "{\"n\":2}\n", []string{`{"n":1}`, `{"n":2}`}},
+		"old gz without final newline":    {"{\"n\":1}\n{\"n\":", "{\"n\":2}\n", []string{`{"n":1}`, `{"n":`, `{"n":2}`}},
+		"plain longer than the gz":        {"{\"n\":1}\n", "{\"n\":1}\n{\"n\":2}\n", []string{`{"n":1}`, `{"n":1}`, `{"n":2}`}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			plain := filepath.Join(dir, "2026-10-05", "03.ndjson")
+			writeFile(t, plain, []byte(tc.plain))
+			writeFile(t, plain+".gz", gzBytes(t, tc.gz))
+
+			newTestWriter(t, dir, time.Date(2026, 10, 7, 15, 0, 0, 0, time.UTC))
+
+			assertLines(t, readGz(t, plain+".gz"), tc.want...)
+			assertGone(t, plain)
+		})
+	}
+}
+
+// A damaged .gz must neither replace the plain file nor be deleted.
+func TestNew_DamagedGzIsSetAside(t *testing.T) {
+	complete := gzBytes(t, "{\"n\":1}\n")
+	for name, damaged := range map[string][]byte{
+		"empty":     {},
+		"truncated": complete[:len(complete)-6],
+		"not gzip":  []byte("this is no gzip file"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			plain := filepath.Join(dir, "2026-10-05", "03.ndjson")
+			writeFile(t, plain, []byte("{\"n\":2}\n"))
+			writeFile(t, plain+".gz", damaged)
+
+			newTestWriter(t, dir, time.Date(2026, 10, 7, 15, 0, 0, 0, time.UTC))
+
+			assertLines(t, readGz(t, plain+".gz"), `{"n":2}`)
+			kept, err := filepath.Glob(plain + ".gz.corrupt-*")
+			if err != nil || len(kept) != 1 {
+				t.Fatalf("set-aside files = %v (err %v), want 1", kept, err)
+			}
+			if data, err := os.ReadFile(kept[0]); err != nil || !bytes.Equal(data, damaged) {
+				t.Errorf("set-aside file changed (err %v)", err)
+			}
+		})
+	}
+}
+
+// The plain file may only go once the .gz and its directory entry are durable.
+func TestGzip_SyncsBeforeRemovingPlain(t *testing.T) {
+	plain := filepath.Join(t.TempDir(), "2026-10-05", "03.ndjson")
+	writeFile(t, plain, []byte("{\"n\":1}\n"))
+
+	var synced []string
+	realSync := fsyncFile
+	t.Cleanup(func() { fsyncFile = realSync })
+	fsyncFile = func(f *os.File) error {
+		if _, err := os.Stat(plain); err != nil {
+			t.Errorf("plain file already gone when syncing %s", f.Name())
+		}
+		synced = append(synced, f.Name())
+		return realSync(f)
+	}
+
+	if err := gzipFile(plain); err != nil {
+		t.Fatalf("gzipFile: %v", err)
+	}
+	assertLines(t, synced, plain+".gz.tmp", plain+".gz", filepath.Dir(plain))
+	assertGone(t, plain)
+}
+
+func TestGzip_FailedSyncKeepsPlain(t *testing.T) {
+	plain := filepath.Join(t.TempDir(), "2026-10-05", "03.ndjson")
+	realSync := fsyncFile
+	t.Cleanup(func() { fsyncFile = realSync })
+
+	for _, failing := range []string{plain + ".gz.tmp", filepath.Dir(plain)} {
+		writeFile(t, plain, []byte("{\"n\":1}\n"))
+		fsyncFile = func(f *os.File) error {
+			if f.Name() == failing {
+				return errors.New("disk error")
+			}
+			return realSync(f)
+		}
+		if err := gzipFile(plain); err == nil {
+			t.Errorf("gzipFile succeeded although the fsync of %s failed", failing)
+		}
+		assertLines(t, readPlain(t, plain), `{"n":1}`)
 	}
 }
