@@ -93,6 +93,23 @@ def test_the_same_trip_on_another_day_is_another_document(mongo_uri):
     writer.close()
 
 
+def test_the_routes_of_an_agency_are_listed_from_the_index(mongo_uri):
+    """The API asks for them often; reading every document takes seconds."""
+    writer = MetricsWriter(mongo_uri, agency_id="mbta", db_name="routes")
+    writer.write_deviation_results([deviation()])
+    writer.write_bunching_actions([("new", pair())])
+
+    for collection in (writer.deviation_collection, writer.bunching_collection):
+        command = {
+            "distinct": collection.name,
+            "key": "route_id",
+            "query": {"agency_id": "mbta"},
+        }
+        plan = str(writer.db.command("explain", command)["queryPlanner"])
+        assert "DISTINCT_SCAN" in plan
+    writer.close()
+
+
 def test_old_mongodb_documents_are_migrated_on_start(mongo_uri):
     writer = MetricsWriter(mongo_uri, agency_id="mbta", db_name="legacy")
     deviations, bunching = writer.deviation_collection, writer.bunching_collection
@@ -108,6 +125,7 @@ def test_old_mongodb_documents_are_migrated_on_start(mongo_uri):
     )
     bunching.drop_index("bunching_agency_key")
     bunching.create_index("start_time", unique=True, name="bunching_natural_key")
+    deviations.create_index("route_id", name="dev_route_time")
 
     migrated = MetricsWriter(mongo_uri, agency_id="mbta", db_name="legacy")
     migrated.write_deviation_results([deviation()])
@@ -116,6 +134,7 @@ def test_old_mongodb_documents_are_migrated_on_start(mongo_uri):
     assert [d["agency_id"] for d in deviations.find()] == ["mbta"]
     assert [d["agency_id"] for d in bunching.find()] == ["mbta"]
     assert "deviation_natural_key" not in deviations.index_information()
+    assert "dev_route_time" not in deviations.index_information()
     assert "bunching_natural_key" not in bunching.index_information()
     writer.close()
     migrated.close()

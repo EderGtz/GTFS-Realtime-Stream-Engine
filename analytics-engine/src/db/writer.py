@@ -263,7 +263,7 @@ class MetricsWriter:
         ]
         self._add_agency_to_legacy_documents()
         self._ensure_indexes()
-        self._drop_legacy_keys()
+        self._drop_legacy_indexes()
 
     def _legacy_keys(self) -> list[tuple[Collection, str]]:
         """Unique indexes from before the keys had an agency."""
@@ -287,12 +287,17 @@ class MetricsWriter:
             )
             logger.info("Updated %d document(s).", result.modified_count)
 
-    def _drop_legacy_keys(self) -> None:
+    def _drop_legacy_indexes(self) -> None:
         # Last, so an interrupted migration runs again on the next start. The
         # old keys must go: they reject a second agency with the same ids.
-        for collection, name in self._legacy_keys():
-            collection.drop_index(name)
-            logger.info("Dropped the old key %s.", name)
+        replaced = [
+            (self.deviation_collection, "dev_route_time"),
+            (self.bunching_collection, "bunch_route_time"),
+        ]
+        for collection, name in replaced + self._legacy_keys():
+            if name in collection.index_information():
+                collection.drop_index(name)
+                logger.info("Dropped the old index %s.", name)
 
     def _ensure_indexes(self) -> None:
         # Natural-key uniqueness enforced at the database level, not relied on
@@ -335,21 +340,30 @@ class MetricsWriter:
         # COLLSCAN over 2.7M+ documents (measured: 3-7s per request).
         # With them, the same queries examine ~9 documents (IXSCAN).
         #
-        # dev_route_time  → /v1/routes/:id/performance (route_id + 3-min window)
+        # dev_agency_route_time → /v1/routes/:id/performance (route + 3-min window)
+        #                   and the route catalog, which lists an agency's routes
         # dev_time        → /v1/status/live (time window only)
-        # bunch_route_time → /v1/routes/:id/performance bunching query
+        # bunch_agency_route_time → /v1/routes/:id/performance bunching query
         # bunch_time       → /v1/status/live bunching query
         self.deviation_collection.create_index(
-            [("route_id", ASCENDING), ("actual_at", DESCENDING)],
-            name="dev_route_time",
+            [
+                ("agency_id", ASCENDING),
+                ("route_id", ASCENDING),
+                ("actual_at", DESCENDING),
+            ],
+            name="dev_agency_route_time",
         )
         self.deviation_collection.create_index(
             [("actual_at", DESCENDING)],
             name="dev_time",
         )
         self.bunching_collection.create_index(
-            [("route_id", ASCENDING), ("end_time", DESCENDING)],
-            name="bunch_route_time",
+            [
+                ("agency_id", ASCENDING),
+                ("route_id", ASCENDING),
+                ("end_time", DESCENDING),
+            ],
+            name="bunch_agency_route_time",
         )
         self.bunching_collection.create_index(
             [("end_time", DESCENDING)],
