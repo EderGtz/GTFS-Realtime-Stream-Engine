@@ -32,6 +32,7 @@ import {
     markOffline,
     startFreshnessTimer,
 } from './panels/freshness.js';
+import { initCitySwitch } from './panels/city-switch.js';
 import { initInfoToggle } from './panels/info-toggle.js';
 import { renderLoadError, renderOverview } from './panels/overview.js';
 import { initRouteSearch } from './panels/route-search.js';
@@ -97,6 +98,7 @@ const vehicleLayer = L.layerGroup().addTo(map);
 const bunchingLayer = L.layerGroup().addTo(map);
 
 initInfoToggle();
+void initCitySwitch('/map');
 initSheet();
 initSeverityFilter();
 const routeView = initRouteSearch({

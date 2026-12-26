@@ -10,6 +10,7 @@ import { createStatusRouter } from './routes/status.js';
 import { createPipelineStatusRouter } from './routes/pipelineStatus.js';
 import { createRoutePerformanceRouter } from './routes/routePerformance.js';
 import { createRouteHistoryRouter } from './routes/routeHistory.js';
+import { AGENCY_ID_PATTERN, createFleetRouter } from './routes/fleet.js';
 import { createRouteResolver } from './routeCatalog.js';
 import { logger } from '../utils/logger.js';
 import type { ApiCollections } from '../db/connection.js';
@@ -58,7 +59,11 @@ export function createApp(collections?: ApiCollections, pgPool?: pg.Pool): expre
             policy: 'strict-origin-when-cross-origin',
         },
     }));
-    app.use(cors());
+    // The fleet belongs to other providers: this page may show it, but other
+    // sites cannot read it from the browser.
+    app.use(cors((req, callback) => {
+        callback(null, { origin: !(req.url ?? '').toLowerCase().startsWith('/v1/fleet') });
+    }));
     app.use(rateLimiter);
 
     app.use((req, _res, next) => {
@@ -77,6 +82,15 @@ export function createApp(collections?: ApiCollections, pgPool?: pg.Pool): expre
         res.sendFile(join(import.meta.dirname, '../public/map.html'));
     });
 
+    // One page for every feed in snapshot mode; it reads the agency from its URL.
+    app.get('/map/:agencyId', (req, res, next) => {
+        if (!AGENCY_ID_PATTERN.test(req.params.agencyId)) {
+            next();
+            return;
+        }
+        res.sendFile(join(import.meta.dirname, '../public/fleet.html'));
+    });
+
     app.get('/', (_req, res) => {
         res.redirect('/map');
     });
@@ -85,6 +99,7 @@ export function createApp(collections?: ApiCollections, pgPool?: pg.Pool): expre
     if (collections) {
         app.use('/v1', createStatusRouter(collections));
         app.use('/v1', createPipelineStatusRouter(collections));
+        app.use('/v1', createFleetRouter(collections.fleet));
         app.use('/v1', createRoutePerformanceRouter(collections, resolveRoute));
     }
 

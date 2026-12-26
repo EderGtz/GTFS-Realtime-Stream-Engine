@@ -2,6 +2,7 @@
   "id": "mbta",
   "name": "MBTA",
   "enabled": true,
+  "delivery": "pipeline",
   "timezone": "America/New_York",
   "realtime": {
     "vehiclePositionsUrl": "https://cdn.mbta.com/realtime/VehiclePositions.pb",

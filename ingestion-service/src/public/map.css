@@ -131,6 +131,11 @@ button svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke
 .sign h1 { font-size: var(--text-m); font-weight: 600; white-space: nowrap; }
 .sign-lede { color: var(--sign-text-soft); max-width: 34ch; }
 
+.city-switch { display: flex; gap: var(--space-4); margin-bottom: var(--space-2); }
+.city-switch a { padding: var(--space-1) 0; color: var(--sign-text-soft); font-weight: 500; text-decoration: none; }
+.city-switch a:hover { color: var(--sign-text); }
+.city-switch a[aria-current] { color: var(--sign-text); box-shadow: inset 0 -2px var(--amber); }
+
 #freshness {
     flex: 1; display: flex; align-items: center; justify-content: flex-end; gap: 6px;
     font-size: var(--text-xs); line-height: 1.25; color: var(--sign-text-soft);
@@ -277,6 +282,13 @@ details p { margin-top: var(--space-2); color: var(--ink-soft); }
 .vehicle--very-late .shape { r: calc(var(--size-very-late) / 2); fill: var(--very-late); }
 #map .vehicle--very-late text { font-size: 15px; }
 
+.bus .shape { r: 9px; }
+.bus text { font-size: 11px; }
+.is-far .bus .shape { r: 4.5px; stroke-width: 1px; }
+.is-far .bus text { display: none; }
+.bus.is-selected .shape { r: 9px; }
+.is-far .bus.is-selected .shape { r: 6px; }
+
 .ring { fill: none; stroke: var(--bunched); stroke-width: 2px; }
 .ring-halo { fill: var(--paper); fill-opacity: 0.7; }
 .ring-count circle { fill: var(--bunched); stroke: var(--paper); stroke-width: 1.5px; }
@@ -393,4 +405,18 @@ details p { margin-top: var(--space-2); color: var(--ink-soft); }
 
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+
+/* ── Lines of the live fleet page ─────────────────────────────── */
+button .line-badge { width: 24px; height: 24px; stroke: none; }
+.line-badge text { fill: var(--on-severity); font: 600 13px var(--font); text-anchor: middle; }
+.route-name { text-transform: capitalize; }
+@media (max-width: 760px) {
+    #sidebar:not(.is-expanded) .legend--lines { grid-template-columns: repeat(auto-fit, minmax(40px, 1fr)); }
+    .city-switch { margin-bottom: 0; }
+    /* Room for the city links, which are hidden while the other feed is off. */
+    body:has(.city-switch:not([hidden])) { --sheet-peek: 221px; }
+}
+@media (max-width: 760px) and (max-height: 480px) {
+    body:has(.city-switch:not([hidden])) { --sheet-peek: 138px; }
 }

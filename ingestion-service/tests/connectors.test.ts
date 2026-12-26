@@ -15,7 +15,7 @@ const ANSWER = { urlRealTime: 'https://files.test/rt?sig=1', urlStatic: 'https:/
 
 function rawConnector(overrides: Record<string, unknown> = {}): Record<string, unknown> {
     return {
-        id: 'demo', name: 'Demo', enabled: true, timezone: 'America/New_York',
+        id: 'demo', name: 'Demo', enabled: true, delivery: 'pipeline', timezone: 'America/New_York',
         realtime: { vehiclePositionsUrl: 'https://demo.test/rt', pollSeconds: 15, timeoutSeconds: 10, maxPositionAgeSeconds: 300 },
         static: { url: 'https://demo.test/static' },
         auth: { type: 'none' },
@@ -31,6 +31,9 @@ describe('parseConnector', () => {
     test.each([
         ['an unknown time zone', { timezone: 'Mexico/Nowhere' }, 'time zone'],
         ['a feed that does not say if it is enabled', { enabled: undefined }, '"enabled"'],
+        ['an unknown delivery', { delivery: 'mail' }, 'delivery'],
+        ['a snapshot feed without a map', { delivery: 'snapshot' }, '"map"'],
+        ['a center that is not a position', { map: { city: 'X', center: [1], zoom: 12 } }, '"center"'],
         ['a missing name', { name: '' }, '"name"'],
         ['an unknown auth type', { auth: { type: 'magic' } }, 'auth type'],
         ['plain http', { static: { url: 'http://demo.test/static' } }, 'https'],
@@ -53,17 +56,20 @@ describe('loadEnabledConnectors', () => {
         return directory;
     }
 
-    test('the repository polls only the MBTA', async () => {
-        const [mbta, ...others] = await loadEnabledConnectors(join(import.meta.dirname, '../../connectors'));
+    test('the repository polls the MBTA in full and Metrobús as a snapshot', async () => {
+        const [mbta, metrobus, ...others] = await loadEnabledConnectors(join(import.meta.dirname, '../../connectors'));
         expect(others).toEqual([]);
         expect(mbta).toMatchObject({
             id: 'mbta',
+            delivery: 'pipeline',
             realtime: {
                 vehiclePositionsUrl: 'https://cdn.mbta.com/realtime/VehiclePositions.pb',
                 pollSeconds: 15,
             },
             heartbeatEnv: 'HEALTHCHECKS_PING_URL',
         });
+        expect(metrobus).toMatchObject({ id: 'metrobus-cdmx', delivery: 'snapshot', map: { city: 'Mexico City' } });
+        expect(metrobus?.attribution).toBeTruthy();
     });
 
     test('leaves disabled feeds out', async () => {

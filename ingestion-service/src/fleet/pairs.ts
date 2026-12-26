@@ -1,0 +1,73 @@
+import { distanceMeters } from './geo.js';
+import type { FleetRoute } from './routes.js';
+import type { FleetPair, FleetVehicle, LatLon } from './types.js';
+
+/** Same rule as the MBTA analysis, see metrics/bunching.py. */
+const PAIR_DISTANCE_METERS = 100;
+const TERMINAL_RADIUS_METERS = 250;
+const MIN_OBSERVATIONS = 2;
+/** Buses parked side by side are not running together. */
+const MIN_TRAVEL_METERS = 200;
+
+interface Candidate {
+    since: string;
+    /** Where the first bus was when they came together. */
+    startedAt: LatLon;
+    observations: number;
+    /** Report times of both buses when they were last counted. */
+    reports: string;
+}
+
+type Routes = ReadonlyMap<string, FleetRoute>;
+
+/** Any terminal counts: lines share stations, and buses also wait at others. */
+function isAtTerminal(position: LatLon, routes: Routes): boolean {
+    return [...routes.values()].some(({ terminals }) => {
+        return terminals.some((terminal) => distanceMeters(position, terminal) <= TERMINAL_RADIUS_METERS);
+    });
+}
+
+function closeCouples(vehicles: FleetVehicle[], routes: Routes): [FleetVehicle, FleetVehicle, number][] {
+    const couples: [FleetVehicle, FleetVehicle, number][] = [];
+    const sorted = [...vehicles].sort((a, b) => a.id.localeCompare(b.id));
+    sorted.forEach((a, index) => {
+        for (const b of sorted.slice(index + 1)) {
+            if (a.route_id !== b.route_id) continue;
+            const distance = distanceMeters(a.position, b.position);
+            if (distance > PAIR_DISTANCE_METERS) continue;
+            if (isAtTerminal(a.position, routes) && isAtTerminal(b.position, routes)) continue;
+            couples.push([a, b, distance]);
+        }
+    });
+    return couples;
+}
+
+/**
+ * Finds buses of the same route running together. Two buses passing by chance
+ * are not a pair: they must advance together over consecutive reports.
+ */
+export function createPairTracker(): (vehicles: FleetVehicle[], routes: Routes) => FleetPair[] {
+    let candidates = new Map<string, Candidate>();
+
+    return (vehicles, routes) => {
+        const next = new Map<string, Candidate>();
+        const pairs: FleetPair[] = [];
+        for (const [a, b, distance] of closeCouples(vehicles, routes)) {
+            const key = `${a.route_id}:${a.id}:${b.id}`;
+            const reports = `${a.reported_at}|${b.reported_at}`;
+            const known = candidates.get(key);
+            // The same report downloaded twice is not new evidence.
+            const observations = (known?.observations ?? 0) + (known?.reports === reports ? 0 : 1);
+            const since = known?.since ?? a.reported_at;
+            const startedAt = known?.startedAt ?? a.position;
+            next.set(key, { since, startedAt, observations, reports });
+            if (observations < MIN_OBSERVATIONS) continue;
+            if (distanceMeters(startedAt, a.position) < MIN_TRAVEL_METERS) continue;
+            pairs.push({
+                line: a.line, vehicle_a: a.id, vehicle_b: b.id, distance_meters: Math.round(distance), since,
+            });
+        }
+        candidates = next;
+        return pairs;
+    };
+}

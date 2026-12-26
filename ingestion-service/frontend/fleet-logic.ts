@@ -1,0 +1,77 @@
+/**
+ * Markup and figures of the live fleet page. No map or network here, so it is
+ * tested directly (tests/api/fleet-page.test.ts).
+ */
+
+import type { FleetLine, FleetPair, FleetSnapshot, FleetVehicle } from '../src/fleet/types.js';
+import { escapeHtml, formatAge } from './lib/format.js';
+
+const PAIR_LIST_LENGTH = 8;
+
+export function countByLine(vehicles: FleetVehicle[]): Map<string, number> {
+    const counts = new Map<string, number>();
+    for (const { line } of vehicles) counts.set(line, (counts.get(line) ?? 0) + 1);
+    return counts;
+}
+
+export function lineBadge(line: string, color: string): string {
+    // An attribute, because the CSP rejects inline styles.
+    return `<svg class="line-badge" viewBox="-12 -12 24 24" aria-hidden="true"><circle r="12" fill="#${escapeHtml(color)}"/><text dy="0.35em">${escapeHtml(line)}</text></svg>`;
+}
+
+export function legendHtml(lines: FleetLine[], counts: ReadonlyMap<string, number>, selected: string | null): string {
+    return lines.map(({ id, color }) => `
+        <li><button type="button" data-line="${escapeHtml(id)}" aria-pressed="${id === selected}">
+            <span class="legend-symbol">${lineBadge(id, color)}</span>
+            <span class="legend-label">Line ${escapeHtml(id)}</span>
+            <span class="legend-count">${counts.get(id) ?? 0}</span>
+        </button></li>`).join('');
+}
+
+export function headlineHtml({ vehicles, pairs }: FleetSnapshot): string {
+    if (vehicles.length === 0) return '<span class="headline-text">No buses in service right now. That is normal overnight.</span>';
+    const together = pairs.length === 1 ? '1 pair running together' : `${pairs.length || 'no'} pairs running together`;
+    const noun = vehicles.length === 1 ? 'bus' : 'buses';
+    return `<span class="headline-figure">${vehicles.length}</span>
+        <span class="headline-text">${noun} in service, ${together}</span>`;
+}
+
+export function pairsHtml(
+    pairs: FleetPair[],
+    vehicles: ReadonlyMap<string, FleetVehicle>,
+    colors: ReadonlyMap<string, string>,
+): string {
+    if (pairs.length === 0) return '<li class="empty-note">None right now.</li>';
+    return [...pairs]
+        .sort((a, b) => a.distance_meters - b.distance_meters)
+        .slice(0, PAIR_LIST_LENGTH)
+        .map((pair) => `
+        <li><button type="button" class="list-button" data-focus-vehicle="${escapeHtml(pair.vehicle_a)}">
+            ${lineBadge(pair.line, colors.get(pair.line) ?? '')}
+            <span class="list-name route-name">${escapeHtml(vehicles.get(pair.vehicle_a)?.route_name ?? '')}</span>
+            <span class="list-value">${pair.distance_meters} m</span>
+        </button></li>`)
+        .join('');
+}
+
+/** Every provider gets its credit and the notice that this site is not theirs. */
+export function creditText({ name, attribution }: Pick<FleetSnapshot, 'name' | 'attribution'>): string {
+    return `Data: ${attribution ?? name}. Independent project, not affiliated with or endorsed by ${name}.`;
+}
+
+function row(label: string, value: string): string {
+    return `<div><dt>${label}</dt><dd>${escapeHtml(value)}</dd></div>`;
+}
+
+export function popupHtml(vehicle: FleetVehicle, partner: FleetVehicle | undefined, distance: number | null, nowMs: number): string {
+    const age = formatAge(Math.max(0, nowMs - new Date(vehicle.reported_at).getTime()));
+    return `
+        <p class="popup-status">Line ${escapeHtml(vehicle.line)}</p>
+        <p class="popup-title route-name">${escapeHtml(vehicle.route_name)}</p>
+        <dl class="popup-facts">
+            ${row('Bus', vehicle.label)}
+            ${vehicle.speed_kmh === null ? '' : row('Speed', `${Math.round(vehicle.speed_kmh)} km/h`)}
+            ${row('Position', `${age} old`)}
+            ${partner && distance !== null ? row('Running with', `${partner.label}, ${distance} m apart`) : ''}
+        </dl>`;
+}

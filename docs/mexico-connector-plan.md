@@ -1,8 +1,9 @@
 # Mexico and the Universal GTFS Connector: Plan
 
 **Status:** access to Metrobús granted and its live feed checked on 2026-12-22.
-The connector file, its credentials exchange and `feed:check` exist; the
-pipeline does not use them yet. Phases 1 and 2 were completed on 2026-12-25.
+Phases 1 and 2 were completed on 2026-12-25. Metrobús has a live map at
+`/map/metrobus-cdmx` since 2026-12-26, fed by a snapshot instead of the pipeline (see
+Phase 4). Headway is still to be built.
 **Relation to other docs:** builds on [`multi-agency-vision.md`](multi-agency-vision.md)
 and replaces its implementation order. Section 7 lists what changed since it
 was written.
@@ -217,6 +218,15 @@ tolerance fixed before running the comparison.
 2. The connector file, stale-position filter and UTC start times.
 3. Run hidden for a week: collected and measured, not shown.
 4. Calibrate headway limits with that week.
+
+**Shipped first, 2026-12-26:** a live map without Kafka, history or database
+migration. A connector with `"delivery": "snapshot"` is polled by the ingestion
+service (`src/fleet/`), which replaces one document with the latest positions
+and bunched pairs. The API serves it at `/v1/fleet/:agencyId` only while it is
+fresh, so `"enabled": false` in the connector takes the map down after 10
+minutes. One page
+(`fleet.html`) serves every such feed; its name, city, center and credit come
+from the connector. Nothing accumulates, and the plate numbers of the feed are dropped.
 
 ### Phase 5: API and map
 

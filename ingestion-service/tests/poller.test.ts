@@ -37,6 +37,9 @@ const CONNECTOR: Connector = {
     id: "mbta",
     name: "MBTA",
     enabled: true,
+    delivery: "pipeline",
+    attribution: null,
+    map: null,
     timezone: "America/New_York",
     realtime: {
         vehiclePositionsUrl: "https://fake.test/VehiclePositions.pb",

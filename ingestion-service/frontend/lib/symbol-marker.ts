@@ -46,6 +46,20 @@ export function vehicleSymbol(severity: SeverityId, minutes: string): SymbolSpec
     };
 }
 
+const LINE_ID_PATTERN = /^[A-Za-z0-9-]{1,4}$/;
+const COLOR_PATTERN = /^[0-9A-Fa-f]{6}$/;
+
+/** A bus drawn with the number and color of its line. */
+export function busSymbol(line: string, color: string): SymbolSpec {
+    const text = LINE_ID_PATTERN.test(line) ? line : '';
+    const fill = COLOR_PATTERN.test(color) ? `#${color}` : 'currentColor';
+    return {
+        className: 'vehicle bus',
+        level: 1,
+        svg: `<circle class="hit" r="${HIT_RADIUS_PX}"/><circle class="shape" fill="${fill}"/><text dy="0.35em">${text}</text>`,
+    };
+}
+
 /**
  * The first ring of a pair carries a "2": from afar both rings overlap, and
  * when only one vehicle has a known position its ring stands for the pair.

@@ -38,6 +38,7 @@ The full stack runs on a single small VPS as eight Docker Compose containers —
 
 **Access:**
 - Map: http://157.90.113.98:3000/map
+- Metrobús, Mexico City: http://157.90.113.98:3000/map/metrobus-cdmx
 - API: http://157.90.113.98:3000/v1/status/live
 
 For the full deployment runbook, see `docs/phase6-deployment-guide.md`.
@@ -299,6 +300,7 @@ GTFS-Realtime-Stream-Engine/
 │   │   ├── config.ts               # Environment-based configuration
 │   │   ├── proto/                    # GTFS-Realtime Protobuf specification
 │   │   ├── ingestion/                # Poller, decoder, validator, Kafka producer
+│   │   ├── fleet/                    # Live map of feeds that keep only their latest state
 │   │   ├── db/                       # MongoDB read connection (Phase 4)
 │   │   ├── api/                      # Express API: server, routes, middleware (Phase 4)
 │   │   ├── public/                   # Served statics: map.html, map.css (design tokens), fonts + built dist/

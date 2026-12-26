@@ -122,6 +122,9 @@ services:
       <<: *common-env
       # Healthchecks.io dead-man's-switch ping URL. Empty disables the heartbeat.
       HEALTHCHECKS_PING_URL: ${HEALTHCHECKS_PING_URL:-}
+      # Metrobús open data account. Without it that feed fails alone; the MBTA goes on.
+      METROBUS_USER: ${METROBUS_USER:-}
+      METROBUS_PASSWORD: ${METROBUS_PASSWORD:-}
     depends_on:
       kafka:
         condition: service_healthy

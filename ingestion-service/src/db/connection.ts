@@ -1,5 +1,6 @@
 import { MongoClient, type Collection, type Document } from 'mongodb';
 import { config } from '../config.js';
+import { FLEET_COLLECTION, type FleetDocument } from '../fleet/store.js';
 import { logger } from '../utils/logger.js';
 
 const BUNCHING_COLLECTION = 'bunching_events';
@@ -71,6 +72,7 @@ export interface ApiCollections {
     bunching: Collection<Document>;
     deviations: Collection<Document>;
     pipelineStatus: Collection<PipelineStatusDocument>;
+    fleet: Collection<FleetDocument>;
 }
 
 /**
@@ -87,5 +89,6 @@ export async function openApiCollections(): Promise<ApiCollections> {
         bunching: db.collection(BUNCHING_COLLECTION),
         deviations: db.collection(DEVIATION_COLLECTION),
         pipelineStatus: db.collection(PIPELINE_STATUS_COLLECTION),
+        fleet: db.collection(FLEET_COLLECTION),
     };
 }

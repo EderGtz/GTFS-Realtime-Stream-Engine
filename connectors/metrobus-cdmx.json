@@ -1,7 +1,10 @@
 {
   "id": "metrobus-cdmx",
   "name": "Metrobús",
-  "enabled": false,
+  "enabled": true,
+  "delivery": "snapshot",
+  "attribution": "Metrobús, Ciudad de México",
+  "map": { "city": "Mexico City", "center": [19.4, -99.14], "zoom": 12 },
   "timezone": "America/Mexico_City",
   "realtime": {
     "vehiclePositionsUrl": null,

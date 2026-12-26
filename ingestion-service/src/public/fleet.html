@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Live Bus Map</title>
+    <meta name="description" content="Where the buses are right now, and which ones are running bunched together. Independent project, not an official site.">
+    <meta name="theme-color" content="#14202b">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="preload" href="/fonts/barlow-500.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/dist/map.css">
+    <link rel="stylesheet" href="/map.css">
+</head>
+<body>
+    <aside id="sidebar" aria-label="Live figures">
+        <header class="sign">
+            <div class="sign-bar">
+                <h1 id="page-title">Live buses</h1>
+                <p id="freshness" data-state="loading">Loading</p>
+                <button type="button" id="info-toggle" class="icon-button" aria-label="About this map" aria-haspopup="dialog">
+                    <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M10 9.2v4.6M10 6.2v.1"/></svg>
+                </button>
+                <button type="button" id="sheet-toggle" class="icon-button" aria-label="Show details" aria-expanded="false" aria-controls="sheet-body">
+                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 12.5 10 7l5.5 5.5"/></svg>
+                </button>
+            </div>
+            <nav id="city-switch" class="city-switch" aria-label="City" hidden></nav>
+            <p class="sign-lede">Where the buses are right now, and which ones are running together. Not an official site.</p>
+            <p id="headline"><span class="headline-text">Loading live buses</span></p>
+        </header>
+        <p id="freshness-announcer" class="visually-hidden" role="status"></p>
+
+        <ul id="lines" class="legend legend--lines" aria-label="Buses in service by line. Press one to highlight it on the map."></ul>
+
+        <div id="sheet-body">
+            <section aria-labelledby="pairs-title">
+                <h2 id="pairs-title">Buses running together</h2>
+                <ul id="pairs-list" class="list"><li class="empty-note">Loading</li></ul>
+            </section>
+            <p id="credit" class="empty-note">Independent project, not an official site.</p>
+        </div>
+    </aside>
+
+    <main id="map" aria-label="Map of buses"></main>
+
+    <dialog id="info-panel" aria-labelledby="info-title">
+        <div class="dialog-body">
+            <div class="dialog-heading">
+                <h2 id="info-title">What are you looking at?</h2>
+                <button type="button" id="info-close" class="icon-button" aria-label="Close">
+                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg>
+                </button>
+            </div>
+            <p>Every bus that is on a route and reported its position in the last 5 minutes. The map updates every 30 seconds.</p>
+
+            <h3>Reading the map</h3>
+            <p>Each circle is a bus with the number and color of its line. Press a line in the legend to highlight it, and press it again to show all.</p>
+            <p>A double ring marks two buses of the same route that are moving within 100 meters of each other. Riders behind them wait longer. Buses parked or waiting at a terminal are not counted.</p>
+
+            <h3>What is missing</h3>
+            <p>Delays: the feed does not say which trip each bus is making, so it cannot be compared with the timetable. Buses without a route, which are usually parked, are left out.</p>
+
+            <h3>About the data</h3>
+            <p id="about-credit">This is a personal, non-profit project, not an official site.</p>
+            <p>The figures are not official. Only the latest positions are kept.</p>
+            <p><a href="https://github.com/EderGtz/GTFS-Realtime-Stream-Engine">Source code and documentation on GitHub</a></p>
+            <p>Something wrong with the streets? <a href="https://www.openstreetmap.org/fixthemap">Report it to OpenStreetMap</a>.</p>
+        </div>
+    </dialog>
+
+    <script type="module" src="/dist/fleet.js"></script>
+</body>
+</html>

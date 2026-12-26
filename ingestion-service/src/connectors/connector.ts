@@ -26,6 +26,14 @@ export interface Connector {
     name: string;
     /** Only enabled feeds are polled; the rest can still be checked by hand. */
     enabled: boolean;
+    /**
+     * pipeline: every position goes through Kafka and the metrics.
+     * snapshot: only the latest state is kept, for feeds that cannot be matched
+     * to a timetable or whose terms do not allow keeping their data.
+     */
+    delivery: 'pipeline' | 'snapshot';
+    /** Shown next to the data when the provider has to be credited. */
+    attribution: string | null;
     timezone: string;
     realtime: {
         /** Null when the URL comes from the token exchange. */
@@ -36,6 +44,8 @@ export interface Connector {
     };
     static: { url: string | null };
     auth: NoAuth | TokenExchangeAuth;
+    /** How the live map opens. Required for snapshot feeds, which have a page. */
+    map: { city: string; center: [number, number]; zoom: number } | null;
     /** Variable with the ping URL of this feed's dead-man's switch, if any. */
     heartbeatEnv: string | null;
 }
@@ -64,6 +74,28 @@ function flag(fields: Fields, key: string): boolean {
     const value = fields[key];
     if (typeof value !== 'boolean') throw new Error(`Connector: "${key}" must be true or false`);
     return value;
+}
+
+function optionalText(fields: Fields, key: string): string | null {
+    return fields[key] === undefined || fields[key] === null ? null : text(fields, key);
+}
+
+function parseDelivery(fields: Fields): Connector['delivery'] {
+    const delivery = text(fields, 'delivery');
+    if (delivery !== 'pipeline' && delivery !== 'snapshot') {
+        throw new Error(`Connector: unknown delivery "${delivery}"`);
+    }
+    return delivery;
+}
+
+function parseMap(root: Fields, delivery: Connector['delivery']): Connector['map'] {
+    if (delivery === 'pipeline' && root['map'] === undefined) return null;
+    const map = section(root, 'map');
+    const center = map['center'];
+    if (!Array.isArray(center) || center.length !== 2 || !center.every(Number.isFinite)) {
+        throw new Error('Connector: "center" must be [latitude, longitude]');
+    }
+    return { city: text(map, 'city'), center: [center[0], center[1]], zoom: positive(map, 'zoom') };
 }
 
 export function requireHttps(url: string, label: string): string {
@@ -112,10 +144,13 @@ export function parseConnector(raw: unknown): Connector {
         // Only a token exchange can supply the URLs later.
         return fields[key] === null && auth.type !== 'none' ? null : httpsUrl(fields, key);
     };
+    const delivery = parseDelivery(root);
     return {
         id: text(root, 'id'),
         name: text(root, 'name'),
         enabled: flag(root, 'enabled'),
+        delivery,
+        attribution: optionalText(root, 'attribution'),
         timezone: parseTimezone(root),
         realtime: {
             vehiclePositionsUrl: optionalUrl(realtime, 'vehiclePositionsUrl'),
@@ -125,7 +160,8 @@ export function parseConnector(raw: unknown): Connector {
         },
         static: { url: optionalUrl(section(root, 'static'), 'url') },
         auth,
-        heartbeatEnv: root['heartbeatEnv'] == null ? null : text(root, 'heartbeatEnv'),
+        map: parseMap(root, delivery),
+        heartbeatEnv: optionalText(root, 'heartbeatEnv'),
     };
 }
 
