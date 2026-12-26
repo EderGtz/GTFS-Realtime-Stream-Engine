@@ -124,10 +124,23 @@ describe('createPairTracker', () => {
         expect(track([bus('A', ahead, 60), bus('B', nearAhead, 60)], routes)).toEqual([]);
     });
 
-    test('ignores buses of different routes', () => {
+    test('finds buses of the same line on different routes', () => {
         const track = createPairTracker();
         track([bus('A', [19.45, -99.1]), bus('B', near, 0, '11')], routes);
-        expect(track([bus('A', ahead, 30), bus('B', nearAhead, 30, '11')], routes)).toEqual([]);
+        expect(track([bus('A', ahead, 30), bus('B', nearAhead, 30, '11')], routes)).toHaveLength(1);
+    });
+
+    test('ignores buses of different lines', () => {
+        const track = createPairTracker();
+        const other = (position: LatLon, seconds: number) => ({ ...bus('B', position, seconds), line: '2' });
+        track([bus('A', [19.45, -99.1]), other(near, 0)], routes);
+        expect(track([bus('A', ahead, 30), other(nearAhead, 30)], routes)).toEqual([]);
+    });
+
+    test('ignores buses that cross in opposite directions', () => {
+        const track = createPairTracker();
+        track([bus('A', [19.45, -99.1]), bus('B', near)], routes);
+        expect(track([bus('A', ahead, 30), bus('B', [19.4474, -99.1], 30)], routes)).toEqual([]);
     });
 
     test('ignores buses parked side by side', () => {

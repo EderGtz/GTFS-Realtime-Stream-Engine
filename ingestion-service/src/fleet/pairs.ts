@@ -22,11 +22,10 @@ interface Candidate {
 
 type Routes = ReadonlyMap<string, FleetRoute>;
 
-/** Any terminal counts: lines share stations, and buses also wait at others. */
-function isAtTerminal(position: LatLon, routes: Routes): boolean {
-    return [...routes.values()].some(({ terminals }) => {
-        return terminals.some((terminal) => distanceMeters(position, terminal) <= TERMINAL_RADIUS_METERS);
-    });
+function isAtTerminal({ position, route_id: routeId }: FleetVehicle, routes: Routes): boolean {
+    return routes.get(routeId)?.terminals.some((terminal) => {
+        return distanceMeters(position, terminal) <= TERMINAL_RADIUS_METERS;
+    }) ?? false;
 }
 
 function closeCouples(vehicles: FleetVehicle[], routes: Routes): [FleetVehicle, FleetVehicle, number][] {
@@ -34,10 +33,11 @@ function closeCouples(vehicles: FleetVehicle[], routes: Routes): [FleetVehicle, 
     const sorted = [...vehicles].sort((a, b) => a.id.localeCompare(b.id));
     sorted.forEach((a, index) => {
         for (const b of sorted.slice(index + 1)) {
-            if (a.route_id !== b.route_id) continue;
+            // For whoever waits, another route of the line is just as good.
+            if (a.line !== b.line) continue;
             const distance = distanceMeters(a.position, b.position);
             if (distance > PAIR_DISTANCE_METERS) continue;
-            if (isAtTerminal(a.position, routes) && isAtTerminal(b.position, routes)) continue;
+            if (isAtTerminal(a, routes) && isAtTerminal(b, routes)) continue;
             couples.push([a, b, distance]);
         }
     });
@@ -45,8 +45,9 @@ function closeCouples(vehicles: FleetVehicle[], routes: Routes): [FleetVehicle, 
 }
 
 /**
- * Finds buses of the same route running together. Two buses passing by chance
- * are not a pair: they must advance together over consecutive reports.
+ * Finds buses of the same line running together. Two buses passing by chance
+ * are not a pair: they must advance together over consecutive reports, which
+ * also leaves out the ones that cross in opposite directions.
  */
 export function createPairTracker(): (vehicles: FleetVehicle[], routes: Routes) => FleetPair[] {
     let candidates = new Map<string, Candidate>();
@@ -55,7 +56,7 @@ export function createPairTracker(): (vehicles: FleetVehicle[], routes: Routes) 
         const next = new Map<string, Candidate>();
         const pairs: FleetPair[] = [];
         for (const [a, b, distance] of closeCouples(vehicles, routes)) {
-            const key = `${a.route_id}:${a.id}:${b.id}`;
+            const key = `${a.line}:${a.id}:${b.id}`;
             const reports = `${a.reported_at}|${b.reported_at}`;
             const known = candidates.get(key);
             // The same report downloaded twice is not new evidence.
