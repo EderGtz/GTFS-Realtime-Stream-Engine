@@ -10,13 +10,17 @@ The notebooks are organized into two distinct directories: `exploratory/` and `f
 
 ## The Notebooks
 
-1. **`01_data_quality_and_frequency.ipynb`**: Answer "What does the telemetry actually do?". Analyzes the raw Kafka stream. Discovered the true poll cadence (~15s) and separated normal vehicle layovers from a massive 10-minute correlated infrastructure outage, establishing a mathematically sound **77-second threshold** for alerting on "silent/stale" vehicles.
+1. **`01_data_quality_and_frequency.ipynb`**: Answer "What does the telemetry actually do?". Analyzes the raw Kafka stream. Discovered the true poll cadence (~15s) and separated normal vehicle layovers from a massive 10-minute correlated infrastructure outage, establishing a mathematically sound **110-second threshold** for alerting on "silent/stale" vehicles.
 
 2. **`02_stop_matching.ipynb`**: Answer "Can I trust the fields the agency gives me?". Validated that 99.5% of MBTA's pings include a native `stop_id`, and that the `current_stop_sequence` is >99.9% monotonic. This gave me solid information to trust the MBTA's native fields. A custom spatial-distance fallback algorithm was rejected as unnecessary overhead.
 
-3. **`03_schedule_deviation.ipynb`**: Answer "What does the data-generation process do to my statistics?". Handled Eastern timezone conversions, solved the GTFS `25:30:00` midnight-crossing edge cases, and cleaned the data to find the true fleet delay (median: 73 seconds).
+3. **`03_schedule_deviation.ipynb`**: Answer "What does the data-generation process do to my statistics?". Handled Eastern timezone conversions, solved the GTFS `25:30:00` midnight-crossing edge cases, and cleaned the data to find the true fleet delay (median: 168 seconds).
 
 4. **`04_bunching.ipynb`**: Answer "What operational definition should my production system use?". Filtered pass-bys using `direction_id` and performed a multi-variable sensitivity sweep to find the exact spatial and temporal thresholds where vehicles are genuinely "bunched".
+
+5. **`05_bunching_by_headway.ipynb`**: Answer "Does one distance work for every route?". Compared the 100 m rule with one based on the timetable (less than 25% of the scheduled headway), on two captures. Distance is precise but misses more than half of the bunching. The history uses the timetable; the live map keeps the 100 m.
+
+**Running them:** open them from `final/` with `uv run jupyter lab`. The first run downloads the timetable that was valid on the day of each capture (`timetable.py`), because the current one no longer has those trips. Notebook 01 is different: it captures from the local Kafka and **overwrites the N3 sample**, so do not run it to only read the results. To undo it: `git restore telemetry_sample_N3.*`.
 
 ---
 
@@ -146,6 +150,6 @@ Hoisting the timestamp creation outside the `.map()` loop (`const ingestedAt = n
 
 The exploratory work is complete. The Python production consumers (`analytics-engine/src/metrics/`) will implement the following strictly validated rules:
 
-1. **Staleness:** A vehicle is officially missing/stale if no ping is received for **77 seconds**.
+1. **Staleness:** A vehicle is officially missing/stale if no ping is received for **110 seconds**. Not implemented yet.
 2. **Schedule Deviation:** `STOPPED_AT` is the golden signal. Consecutive pings must be collapsed to the first arrival to avoid dwell inflation. `stop_sequence == 1` must be ignored to prevent false early-arrival flags at origin terminals.
 3. **Bunching:** Triggered exclusively when two vehicles share the same `route_id` and `direction_id`, are `<= 100 meters` apart, and persist for `>= 2` consecutive polling cycles.
