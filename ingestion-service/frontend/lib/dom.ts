@@ -9,6 +9,26 @@
  * place instead of sprinkling `!` casts through the panels.
  */
 
+/** Last markup per element, compared as a string: the DOM re-serializes it. */
+const renderedHtml = new WeakMap<HTMLElement, string>();
+
+/**
+ * Replaces the content of a list of buttons. Doing it drops keyboard focus, so
+ * it is skipped when nothing changed, and otherwise the focus goes back to the
+ * button for the same thing.
+ */
+export function updateHtml(element: HTMLElement, html: string): void {
+    if (renderedHtml.get(element) === html) return;
+    const focused = document.activeElement;
+    const key = focused instanceof HTMLElement && element.contains(focused) ? JSON.stringify(focused.dataset) : null;
+    element.innerHTML = html;
+    renderedHtml.set(element, html);
+    if (key === null) return;
+    const buttons = [...element.querySelectorAll<HTMLElement>('button')];
+    const next = buttons.find((button) => JSON.stringify(button.dataset) === key) ?? buttons[0];
+    next?.focus({ preventScroll: true });
+}
+
 /**
  * Get a page element by id, failing if the markup is missing it.
  * Use only for elements that map.html always defines (panel scaffolding).

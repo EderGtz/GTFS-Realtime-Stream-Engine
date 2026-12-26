@@ -16,6 +16,7 @@ import { vehiclesInService } from '../src/fleet/vehicles.js';
 import type { DecodedVehiclePosition } from '../src/ingestion/decoder.js';
 
 const NOW = Date.parse('2026-12-26T18:00:00Z');
+const DAY = '2026-12-26';
 const FIVE_MINUTES = 5 * 60_000;
 
 function staticFeed(overrides: Record<string, string> = {}): Buffer {
@@ -28,6 +29,8 @@ function staticFeed(overrides: Record<string, string> = {}): Buffer {
             + '20,2,,"red;background:url(x)"\n',
         'trips.txt': 'route_id,trip_id,shape_id\n10,t1,s1\n11,t2,s1\n',
         'shapes.txt': 'shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\ns1,19.50,-99.10,3\ns1,19.40,-99.10,1\ns1,19.45,-99.10,2\n',
+        'stops.txt': 'stop_id,stop_name,stop_lat,stop_lon\nA,Indios Verdes,19.40,-99.1002\nB,Potrero,19.45,-99.1002\nC,Insurgentes.,19.50,-99.1002\n',
+        'stop_times.txt': 'trip_id,departure_time,stop_id,stop_sequence\nt1,08:00:00,A,1\nt1,08:10:00,B,2\nt1,08:20:00,C,3\n',
         ...overrides,
     };
     for (const [name, content] of Object.entries(files)) zip.addFile(name, Buffer.from(content));
@@ -56,7 +59,7 @@ function bus(id: string, position: LatLon, seconds = 0, route = '10'): FleetVehi
 
 describe('readFleetRoutes', () => {
     test('reads lines, names, colors and shapes', () => {
-        const { routes, lines } = readFleetRoutes(staticFeed());
+        const { routes, lines } = readFleetRoutes(staticFeed(), DAY);
         expect(routes.get('10')).toEqual({
             line: '1', name: 'indios verdes - insurgentes', terminals: [[19.4, -99.1], [19.5, -99.1]],
         });
@@ -65,18 +68,18 @@ describe('readFleetRoutes', () => {
     });
 
     test('accepts nothing but a color as a color', () => {
-        expect(readFleetRoutes(staticFeed()).lines[1]?.color).toBe('52616D');
+        expect(readFleetRoutes(staticFeed(), DAY).lines[1]?.color).toBe('52616D');
     });
 
     test('fails when a file is missing', () => {
         const zip = new AdmZip(staticFeed());
         zip.deleteFile('shapes.txt');
-        expect(() => readFleetRoutes(zip.toBuffer())).toThrow('shapes.txt');
+        expect(() => readFleetRoutes(zip.toBuffer(), DAY)).toThrow('shapes.txt');
     });
 });
 
 describe('vehiclesInService', () => {
-    const { routes } = readFleetRoutes(staticFeed());
+    const { routes } = readFleetRoutes(staticFeed(), DAY);
     const inService = (entities: DecodedVehiclePosition[]) => vehiclesInService(entities, routes, FIVE_MINUTES, NOW);
 
     test('keeps a bus on a known route, without its plate', () => {
@@ -99,7 +102,7 @@ describe('vehiclesInService', () => {
 });
 
 describe('createPairTracker', () => {
-    const { routes } = readFleetRoutes(staticFeed());
+    const { routes } = readFleetRoutes(staticFeed(), DAY);
     const near: LatLon = [19.4504, -99.1];
 
     const ahead: LatLon = [19.453, -99.1];
@@ -134,6 +137,14 @@ describe('createPairTracker', () => {
         }
     });
 
+    test('forgets a pair that parked on the way', () => {
+        const track = createPairTracker();
+        track([bus('A', [19.45, -99.1]), bus('B', near)], routes);
+        expect(track([bus('A', ahead, 30), bus('B', nearAhead, 30)], routes)).toHaveLength(1);
+        expect(track([bus('A', ahead, 240), bus('B', nearAhead, 240)], routes)).toHaveLength(1);
+        expect(track([bus('A', ahead, 400), bus('B', nearAhead, 400)], routes)).toEqual([]);
+    });
+
     test('ignores buses arriving at a terminal together', () => {
         const track = createPairTracker();
         track([bus('A', [19.404, -99.1]), bus('B', [19.4044, -99.1])], routes);
@@ -143,21 +154,25 @@ describe('createPairTracker', () => {
 
 describe('createSnapshotCycle', () => {
     const connector = {
-        id: 'metrobus-cdmx', name: 'Metrobús', attribution: 'Metrobús',
+        id: 'metrobus-cdmx', timezone: 'America/Mexico_City', name: 'Metrobús', attribution: 'Metrobús',
         map: { city: 'Mexico City', center: [19.4, -99.14], zoom: 12 },
         realtime: { maxPositionAgeSeconds: 300 },
+        static: { url: null, addedServiceReplaces: true },
     } as Connector;
     const urls = async () => ({ realtime: 'https://x.test/rt', static: 'https://x.test/static' });
 
     function setUp(fetchStatic = vi.fn(async () => staticFeed())) {
         let now = NOW;
+        // Always reported 20 seconds ago, unless a test says otherwise.
+        let entities: DecodedVehiclePosition[] | null = null;
         const saved: FleetSnapshot[] = [];
         const store = {
             saveSnapshot: vi.fn(async (snapshot: FleetSnapshot) => { saved.push(snapshot); }),
             saveLines: vi.fn(async () => {}),
+            saveStations: vi.fn(async () => {}),
         };
-        const cycle = createSnapshotCycle(connector, urls, async () => [entity()], store, fetchStatic, () => now);
-        return { cycle, saved, store, fetchStatic, advance: (ms: number) => { now += ms; } };
+        const cycle = createSnapshotCycle(connector, urls, async () => entities ?? [entity({ timestamp: String(now / 1000 - 20) })], store, fetchStatic, () => now);
+        return { cycle, saved, store, fetchStatic, setEntities: (next: DecodedVehiclePosition[]) => { entities = next; }, advance: (ms: number) => { now += ms; } };
     }
 
     test('saves the latest state and the lines', async () => {
@@ -166,6 +181,20 @@ describe('createSnapshotCycle', () => {
         expect(saved[0]).toMatchObject({ agency_id: 'metrobus-cdmx', attribution: 'Metrobús', map: { city: 'Mexico City' }, pairs: [] });
         expect(saved[0]?.vehicles).toHaveLength(1);
         expect(store.saveLines).toHaveBeenCalledTimes(1);
+        expect(store.saveStations).toHaveBeenCalledWith(expect.objectContaining({
+            measured_since: new Date(NOW).toISOString(), stations: expect.arrayContaining([expect.objectContaining({ name: 'Potrero' })]),
+        }));
+    });
+
+    test('reads the timetable again when the local day changes', async () => {
+        const { cycle, fetchStatic, advance } = setUp();
+        await cycle();
+        advance(11 * 60 * 60_000); // 23:00 in Mexico City, already tomorrow in UTC
+        await cycle();
+        expect(fetchStatic).toHaveBeenCalledTimes(1);
+        advance(60 * 60_000);
+        await cycle();
+        expect(fetchStatic).toHaveBeenCalledTimes(2);
     });
 
     test('downloads the static feed once a day', async () => {
@@ -187,6 +216,13 @@ describe('createSnapshotCycle', () => {
         await cycle();
         expect(saved).toHaveLength(3);
         expect(fetchStatic).toHaveBeenCalledTimes(2);
+    });
+
+    test('saves a stopped feed with its real age, and fails so that someone is told', async () => {
+        const { cycle, saved, setEntities } = setUp();
+        setEntities([entity({ timestamp: String(NOW / 1000 - 3600) })]);
+        await expect(cycle()).rejects.toThrow('without recent positions');
+        expect(saved[0]).toMatchObject({ vehicles: [], positions_at: new Date(NOW - 3600_000).toISOString() });
     });
 
     test('fails the cycle when there are no routes yet', async () => {

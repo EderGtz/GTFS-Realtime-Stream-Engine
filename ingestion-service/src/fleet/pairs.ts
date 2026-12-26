@@ -8,11 +8,13 @@ const TERMINAL_RADIUS_METERS = 250;
 const MIN_OBSERVATIONS = 2;
 /** Buses parked side by side are not running together. */
 const MIN_TRAVEL_METERS = 200;
+const MAX_STILL_MS = 5 * 60_000;
 
 interface Candidate {
     since: string;
-    /** Where the first bus was when they came together. */
-    startedAt: LatLon;
+    /** Last place from which the first bus advanced, and when it did. */
+    anchor: LatLon;
+    movedAtMs: number | null;
     observations: number;
     /** Report times of both buses when they were last counted. */
     reports: string;
@@ -59,10 +61,13 @@ export function createPairTracker(): (vehicles: FleetVehicle[], routes: Routes) 
             // The same report downloaded twice is not new evidence.
             const observations = (known?.observations ?? 0) + (known?.reports === reports ? 0 : 1);
             const since = known?.since ?? a.reported_at;
-            const startedAt = known?.startedAt ?? a.position;
-            next.set(key, { since, startedAt, observations, reports });
+            const reportedMs = Date.parse(a.reported_at);
+            const hasAdvanced = known !== undefined && distanceMeters(known.anchor, a.position) >= MIN_TRAVEL_METERS;
+            const anchor = !known || hasAdvanced ? a.position : known.anchor;
+            const movedAtMs = hasAdvanced ? reportedMs : known?.movedAtMs ?? null;
+            next.set(key, { since, anchor, movedAtMs, observations, reports });
             if (observations < MIN_OBSERVATIONS) continue;
-            if (distanceMeters(startedAt, a.position) < MIN_TRAVEL_METERS) continue;
+            if (movedAtMs === null || reportedMs - movedAtMs > MAX_STILL_MS) continue;
             pairs.push({
                 line: a.line, vehicle_a: a.id, vehicle_b: b.id, distance_meters: Math.round(distance), since,
             });

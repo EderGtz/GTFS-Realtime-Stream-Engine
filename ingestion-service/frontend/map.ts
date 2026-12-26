@@ -21,7 +21,7 @@ import {
     updateBunchingMarkers,
     updateDelayMarkers,
 } from './map-logic.js';
-import { fetchLiveData, fetchPipelineStatus } from './lib/api.js';
+import { fetchLiveData, fetchPipelineStatus, fetchRouteShapes } from './lib/api.js';
 import { mutedTileLayer } from './lib/muted-tiles.js';
 import { initSymbols } from './lib/symbol-marker.js';
 import { prefersReducedMotion } from './lib/theme.js';
@@ -35,6 +35,7 @@ import {
 import { initCitySwitch } from './panels/city-switch.js';
 import { initInfoToggle } from './panels/info-toggle.js';
 import { renderLoadError, renderOverview } from './panels/overview.js';
+import { initRouteLines } from './panels/route-lines.js';
 import { initRouteSearch } from './panels/route-search.js';
 import { initSeverityFilter, setSeverityFilter } from './panels/severity-filter.js';
 import { initSheet, setSheetExpanded } from './panels/sheet.js';
@@ -83,6 +84,7 @@ mutedTileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
 }).addTo(map);
 
 initSymbols(map);
+const routeLines = initRouteLines(map, async () => (await fetchRouteShapes()).lines);
 
 /**
  * Switch between the overview symbols and the full ones. Runs when a zoom
@@ -99,12 +101,15 @@ const bunchingLayer = L.layerGroup().addTo(map);
 
 initInfoToggle();
 void initCitySwitch('/map');
+// The map is complete without the lines, so their failure is only logged.
+routeLines.load().catch((err: unknown) => { console.error('Route lines did not load:', err); });
 initSheet();
 initSeverityFilter();
 const routeView = initRouteSearch({
     onOpen(routeId) {
         map.closePopup();
         setSeverityFilter(null);
+        routeLines.highlight(routeId);
         const positions = routePositions(routeId);
         if (positions.length === 0) return;
         map.fitBounds(L.latLngBounds(positions), {
@@ -114,6 +119,7 @@ const routeView = initRouteSearch({
         });
     },
     onClose() {
+        routeLines.highlight(null);
         map.setView(MAP_CENTER, homeZoom(), { animate });
     },
 });

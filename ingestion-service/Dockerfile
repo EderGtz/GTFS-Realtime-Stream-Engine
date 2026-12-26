@@ -33,4 +33,6 @@ ENV NODE_ENV=production
 ENV CONNECTORS_DIR=/app/connectors
 USER node
 
-CMD ["node", "dist/src/index.js"]
+# The daily timetable is over a million rows. With a small heap Node frees them
+# as it reads, instead of keeping the memory for the rest of the day.
+CMD ["node", "--max-old-space-size=256", "dist/src/index.js"]

@@ -23,7 +23,7 @@ describe("decodeFeedMessage", () => {
     const result = decodeFeedMessage(new Uint8Array(buffer));
 
     expect(result.entity).toBeDefined();
-    const { validTelemetries } = vehiclesWithValidTelemetries(result.entity!);
+    const { validTelemetries } = vehiclesWithValidTelemetries(result.entity!, Number(result.header!.timestamp) * 1000);
     expect(validTelemetries.length).toBeGreaterThan(0);
   });
 

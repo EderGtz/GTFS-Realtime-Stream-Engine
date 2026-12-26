@@ -21,6 +21,12 @@ export async function connectPgWithRetry(
                 max: 5,
             });
 
+            // Without a listener, PostgreSQL closing an idle connection (a restart
+            // is enough) would end this process. The pool opens another one.
+            pool.on('error', (err) => {
+                logger.warn({ err }, 'PostgreSQL closed an idle connection.');
+            });
+
             const client = await pool.connect();
             client.release();
 

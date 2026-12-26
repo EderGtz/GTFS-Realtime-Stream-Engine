@@ -11,9 +11,13 @@ import { createPipelineStatusRouter } from './routes/pipelineStatus.js';
 import { createRoutePerformanceRouter } from './routes/routePerformance.js';
 import { createRouteHistoryRouter } from './routes/routeHistory.js';
 import { AGENCY_ID_PATTERN, createFleetRouter } from './routes/fleet.js';
+import { createRouteShapesRouter } from './routes/routeShapes.js';
 import { createRouteResolver } from './routeCatalog.js';
 import { logger } from '../utils/logger.js';
 import type { ApiCollections } from '../db/connection.js';
+
+/** As a root, because Express refuses full paths with a hidden folder in them. */
+const PUBLIC_DIR = join(import.meta.dirname, '../public');
 
 /**
  * Create the Express application.
@@ -76,10 +80,10 @@ export function createApp(collections?: ApiCollections, pgPool?: pg.Pool): expre
     });
 
     // Static files — map.html, map.js
-    app.use(express.static(join(import.meta.dirname, '../public')));
+    app.use(express.static(PUBLIC_DIR));
 
     app.get('/map', (_req, res) => {
-        res.sendFile(join(import.meta.dirname, '../public/map.html'));
+        res.sendFile('map.html', { root: PUBLIC_DIR });
     });
 
     // One page for every feed in snapshot mode; it reads the agency from its URL.
@@ -88,7 +92,7 @@ export function createApp(collections?: ApiCollections, pgPool?: pg.Pool): expre
             next();
             return;
         }
-        res.sendFile(join(import.meta.dirname, '../public/fleet.html'));
+        res.sendFile('fleet.html', { root: PUBLIC_DIR });
     });
 
     app.get('/', (_req, res) => {
@@ -100,6 +104,7 @@ export function createApp(collections?: ApiCollections, pgPool?: pg.Pool): expre
         app.use('/v1', createStatusRouter(collections));
         app.use('/v1', createPipelineStatusRouter(collections));
         app.use('/v1', createFleetRouter(collections.fleet));
+        app.use('/v1', createRouteShapesRouter(collections.fleet));
         app.use('/v1', createRoutePerformanceRouter(collections, resolveRoute));
     }
 
@@ -107,6 +112,10 @@ export function createApp(collections?: ApiCollections, pgPool?: pg.Pool): expre
     if (pgPool) {
         app.use('/v1', createRouteHistoryRouter(pgPool, resolveRoute));
     }
+
+    app.use('/v1', (_req, res) => {
+        res.status(404).json({ error: 'Not found' });
+    });
 
     app.use(errorHandler);
 

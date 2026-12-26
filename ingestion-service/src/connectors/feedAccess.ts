@@ -13,7 +13,10 @@ type Post = (url: string, body: Record<string, string>, timeoutMs: number) => Pr
 /** Renew early, so a URL cannot expire between being read and being used. */
 const RENEWAL_MARGIN_MS = 60_000;
 
-const postJson: Post = (url, data, timeout) => requestWithRetry<unknown>({ method: 'POST', url, data, timeout });
+const postJson: Post = (url, data, timeout) => requestWithRetry<unknown>({
+    // The body has the password: it must not follow a redirect to another site.
+    method: 'POST', url, data, timeout, maxRedirects: 0,
+});
 
 /**
  * Axios errors carry the whole request, password and signed URL included, and

@@ -33,10 +33,40 @@
         <ul id="lines" class="legend legend--lines" aria-label="Buses in service by line. Press one to highlight it on the map."></ul>
 
         <div id="sheet-body">
-            <section aria-labelledby="pairs-title">
-                <h2 id="pairs-title">Buses running together</h2>
-                <ul id="pairs-list" class="list"><li class="empty-note">Loading</li></ul>
-            </section>
+            <form id="station-form" class="station-form" role="search">
+                <label for="station-input">How often does a bus pass?</label>
+                <div class="search-field">
+                    <input type="text" id="station-input" list="station-options" placeholder="Type a station" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="station-message">
+                    <button type="submit" class="icon-button" aria-label="Search">
+                        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.75" cy="8.75" r="5.25"/><path d="m12.75 12.75 4 4"/></svg>
+                    </button>
+                </div>
+                <datalist id="station-options"></datalist>
+                <p id="station-message" class="form-message" role="status"></p>
+            </form>
+
+            <div id="station-view" class="station-view" hidden>
+                <button type="button" id="station-back" class="text-button">
+                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4.5 6.5 10l5.5 5.5"/></svg>
+                    All stations
+                </button>
+                <h2 id="station-title" tabindex="-1"></h2>
+                <p id="station-note" class="empty-note"></p>
+                <div id="station-directions" class="station-directions"></div>
+                <p class="empty-note">Buses that do not report their route are not counted, so the real gaps can be shorter.</p>
+            </div>
+
+            <div id="overview">
+                <section aria-labelledby="gaps-title">
+                    <h2 id="gaps-title">Longest gaps in the last hour</h2>
+                    <ul id="gaps-list" class="list"><li class="empty-note">Loading</li></ul>
+                </section>
+                <section aria-labelledby="pairs-title">
+                    <h2 id="pairs-title">Buses running together</h2>
+                    <ul id="pairs-list" class="list"><li class="empty-note">Loading</li></ul>
+                </section>
+            </div>
+            <label class="toggle"><input type="checkbox" id="show-route-lines" checked> Show route lines</label>
             <p id="credit" class="empty-note">Independent project, not an official site.</p>
         </div>
     </aside>
@@ -56,6 +86,10 @@
             <h3>Reading the map</h3>
             <p>Each circle is a bus with the number and color of its line. Press a line in the legend to highlight it, and press it again to show all.</p>
             <p>A double ring marks two buses of the same route that are moving within 100 meters of each other. Riders behind them wait longer. Buses parked or waiting at a terminal are not counted.</p>
+
+            <h3>How often a bus passes</h3>
+            <p>Zoom in and press a station, or search for it. The feed does not say when a bus reaches a station, so that moment is worked out from two consecutive positions along its route, usually 30 seconds apart. The figures cover the last hour at most.</p>
+            <p>The average wait is longer than half the gap when buses come bunched, because more people arrive during the long gaps.</p>
 
             <h3>What is missing</h3>
             <p>Delays: the feed does not say which trip each bus is making, so it cannot be compared with the timetable. Buses without a route, which are usually parked, are left out.</p>

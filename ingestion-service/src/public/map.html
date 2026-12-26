@@ -87,6 +87,8 @@
                 <p id="route-search-message" role="status"></p>
             </form>
 
+            <label class="toggle"><input type="checkbox" id="show-route-lines" checked> Show route lines</label>
+
             <div id="overview">
                 <section aria-labelledby="worst-title">
                     <h2 id="worst-title">Furthest behind</h2>
@@ -160,6 +162,8 @@
             <h3>Reading the map</h3>
             <p>Small grey dots are on time. Markers grow and darken with the delay, and past 5 minutes they show the minutes late. Zoomed out, only the worst delays that fit keep their number. Blue diamonds are running early. Press a category in the legend to highlight only those vehicles, and press it again to show all.</p>
             <p>A ring marks a <strong>bunched pair</strong>: two vehicles on the same route and direction that stayed within 100 meters of each other. Riders behind them wait longer. If one of the two has not reached a stop in the last 3 minutes, its position is unknown and only one ring, marked with a 2, appears.</p>
+
+            <p>The lines are the usual path of every route that runs today, in its official color. Hide them with "Show route lines". Opening a route highlights its own.</p>
 
             <h3>What is missing</h3>
             <p>Vehicles between stops for more than 3 minutes, and trips that are not in the published timetable. Differences over 30 minutes are discarded because they are usually matching errors.</p>

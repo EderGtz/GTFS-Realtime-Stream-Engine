@@ -102,7 +102,7 @@ services:
 
   # ── Application services ───────────────────────────────────────
   #
-  # Locally: docker compose up mongodb kafka and run ingestion + analytics on the host.
+  # Locally: docker compose up mongodb postgres kafka and run ingestion + analytics on the host.
   # On server: docker compose up -d.
 
   ingestion:
@@ -114,6 +114,8 @@ services:
     container_name: gtfs_ingestion
     restart: unless-stopped
     logging: *default-logging
+    # The daily timetable read is the peak; the rest of the day needs far less.
+    mem_limit: 768m
     cap_drop: [ALL]
     read_only: true
     tmpfs:
@@ -122,6 +124,7 @@ services:
       <<: *common-env
       # Healthchecks.io dead-man's-switch ping URL. Empty disables the heartbeat.
       HEALTHCHECKS_PING_URL: ${HEALTHCHECKS_PING_URL:-}
+      HEALTHCHECKS_PING_URL_METROBUS: ${HEALTHCHECKS_PING_URL_METROBUS:-}
       # Metrobús open data account. Without it that feed fails alone; the MBTA goes on.
       METROBUS_USER: ${METROBUS_USER:-}
       METROBUS_PASSWORD: ${METROBUS_PASSWORD:-}

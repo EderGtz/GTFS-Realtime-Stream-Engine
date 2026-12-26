@@ -2,6 +2,9 @@ import { describe, test, expect } from "vitest";
 import { hasValidPosition, vehiclesWithValidTelemetries } from "../src/ingestion/validator.js";
 import type { DecodedVehiclePosition } from "../src/ingestion/decoder.js";
 
+/** Two minutes after the timestamp of the test vehicle. */
+const NOW_MS = 1_700_000_120_000;
+
 function makeVehicleEntity(
     overrides: Partial<NonNullable<DecodedVehiclePosition["vehicle"]>> = {},
     id = "1"
@@ -55,7 +58,7 @@ describe("hasValidPosition", () => {
 
 describe("vehiclesWithValidTelemetries", () => {
   test("converts a valid entity into a telemetry document", () => {
-    const { validTelemetries, skippedVehicles } = vehiclesWithValidTelemetries([makeVehicleEntity()]);
+    const { validTelemetries, skippedVehicles } = vehiclesWithValidTelemetries([makeVehicleEntity()], NOW_MS);
 
     expect(skippedVehicles).toBe(0);
     expect(validTelemetries).toHaveLength(1);
@@ -76,7 +79,7 @@ describe("vehiclesWithValidTelemetries", () => {
 
   test("skips entities with no position and counts them", () => {
     const entities = [makeVehicleEntity({ position: undefined as any }, "1"), makeVehicleEntity({}, "2")];
-    const { validTelemetries, skippedVehicles } = vehiclesWithValidTelemetries(entities);
+    const { validTelemetries, skippedVehicles } = vehiclesWithValidTelemetries(entities, NOW_MS);
 
     expect(validTelemetries).toHaveLength(1);
     expect(skippedVehicles).toBe(1);
@@ -84,7 +87,7 @@ describe("vehiclesWithValidTelemetries", () => {
 
   test("skips vehicles with no vehicle_id", () => {
     const entities = [makeVehicleEntity({ vehicle: undefined as any })];
-    const { validTelemetries, skippedVehicles } = vehiclesWithValidTelemetries(entities);
+    const { validTelemetries, skippedVehicles } = vehiclesWithValidTelemetries(entities, NOW_MS);
 
     expect(validTelemetries).toHaveLength(0);
     expect(skippedVehicles).toBe(1);
@@ -92,7 +95,7 @@ describe("vehiclesWithValidTelemetries", () => {
 
   test("stores trip_id as null when the vehicle has no assigned trip", () => {
     const entities = [makeVehicleEntity({ trip: undefined as any })];
-    const { validTelemetries, skippedVehicles } = vehiclesWithValidTelemetries(entities);
+    const { validTelemetries, skippedVehicles } = vehiclesWithValidTelemetries(entities, NOW_MS);
 
     expect(skippedVehicles).toBe(0);
     expect(validTelemetries).toHaveLength(1);
@@ -109,7 +112,7 @@ describe("vehiclesWithValidTelemetries", () => {
 
   test("skips vehicles with a missing/invalid timestamp instead of storing Invalid Date", () => {
     const entities = [makeVehicleEntity({ timestamp: undefined as any })];
-    const { validTelemetries, skippedVehicles } = vehiclesWithValidTelemetries(entities);
+    const { validTelemetries, skippedVehicles } = vehiclesWithValidTelemetries(entities, NOW_MS);
 
     expect(validTelemetries).toHaveLength(0);
     expect(skippedVehicles).toBe(1);
@@ -124,7 +127,7 @@ describe("vehiclesWithValidTelemetries", () => {
       currentStatus: undefined,
     } as any);
 
-    const { validTelemetries, skippedVehicles } = vehiclesWithValidTelemetries([entity]);
+    const { validTelemetries, skippedVehicles } = vehiclesWithValidTelemetries([entity], NOW_MS);
 
     expect(skippedVehicles).toBe(0);
     expect(validTelemetries).toHaveLength(1);
@@ -152,7 +155,7 @@ describe("vehiclesWithValidTelemetries", () => {
       }
     });
 
-    const { validTelemetries, skippedVehicles } = vehiclesWithValidTelemetries([entity]);
+    const { validTelemetries, skippedVehicles } = vehiclesWithValidTelemetries([entity], NOW_MS);
 
     expect(skippedVehicles).toBe(0);
     expect(validTelemetries).toHaveLength(1);
@@ -160,18 +163,33 @@ describe("vehiclesWithValidTelemetries", () => {
     expect(validTelemetries[0]!.bearing).toBe(450);
   });
 
-  test("accepts edge-case timestamps", () => {
+  test("rejects edge-case timestamps, which would become the clock of the analysis", () => {
     const entityZero = makeVehicleEntity({ timestamp: "0" }, "v-zero");
     const entityNegative = makeVehicleEntity({ timestamp: "-1000" }, "v-neg");
     const entityFuture = makeVehicleEntity({ timestamp: "4000000000" }, "v-future");
 
     const { validTelemetries, skippedVehicles } = vehiclesWithValidTelemetries([
       entityZero, entityNegative, entityFuture
-    ]);
+    ], NOW_MS);
 
-    expect(skippedVehicles).toBe(0);
-    expect(validTelemetries).toHaveLength(3);
-    expect(validTelemetries[0]!.timestamp.getTime()).toBe(0);
-    expect(validTelemetries[1]!.timestamp.getTime()).toBe(-1000000);
+    expect(skippedVehicles).toBe(3);
+    expect(validTelemetries).toHaveLength(0);
   });
+});
+
+describe("implausible times", () => {
+    test.each([
+        ["milliseconds instead of seconds", "1700000000000"],
+        ["an hour in the future", "1700003720"],
+        ["zero", "0"],
+        ["a month ago", "1697300000"],
+    ])("skips a vehicle with %s", (_case, timestamp) => {
+        const result = vehiclesWithValidTelemetries([makeVehicleEntity({ timestamp } as any)], NOW_MS);
+        expect(result).toEqual({ validTelemetries: [], skippedVehicles: 1 });
+    });
+
+    test("keeps a clock that is a little ahead", () => {
+        const { validTelemetries } = vehiclesWithValidTelemetries([makeVehicleEntity({ timestamp: "1700000180" } as any)], NOW_MS);
+        expect(validTelemetries).toHaveLength(1);
+    });
 });

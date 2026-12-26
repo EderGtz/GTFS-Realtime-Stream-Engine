@@ -13,7 +13,8 @@
     "maxPositionAgeSeconds": 300
   },
   "static": {
-    "url": null
+    "url": null,
+    "addedServiceReplaces": true
   },
   "auth": {
     "type": "token-exchange",
@@ -25,5 +26,6 @@
     "realtimeUrlField": "urlRealTime",
     "staticUrlField": "urlStatic",
     "validSeconds": 600
-  }
+  },
+  "heartbeatEnv": "HEALTHCHECKS_PING_URL_METROBUS"
 }

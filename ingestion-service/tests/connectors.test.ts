@@ -1,4 +1,6 @@
 import { mkdtemp, writeFile } from 'node:fs/promises';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AxiosError } from 'axios';
@@ -8,6 +10,8 @@ import { loadConnector, loadEnabledConnectors, parseConnector, type Connector } 
 import { createFeedUrlSource } from '../src/connectors/feedAccess.js';
 import { reportFeed } from '../src/connectors/feedReport.js';
 import type { DecodedVehiclePosition } from '../src/ingestion/decoder.js';
+
+const port = (server: Server): number => (server.address() as AddressInfo).port;
 
 const METROBUS_PATH = join(import.meta.dirname, '../../connectors/metrobus-cdmx.json');
 const ENV = { METROBUS_USER: 'user', METROBUS_PASSWORD: 'hunter2' };
@@ -88,6 +92,23 @@ describe('loadEnabledConnectors', () => {
     test('refuses to start with nothing to poll', async () => {
         const directory = await directoryWith({ 'demo.json': rawConnector({ enabled: false }) });
         await expect(loadEnabledConnectors(directory)).rejects.toThrow('No enabled connector');
+    });
+});
+
+describe('token exchange over the network', () => {
+    test('does not send the password after a redirect', async () => {
+        const seen: string[] = [];
+        const other = createServer((req, res) => { seen.push(req.url ?? ''); res.end('{}'); });
+        const first = createServer((_req, res) => { res.writeHead(307, { location: `http://127.0.0.1:${port(other)}/stolen` }).end(); });
+        await Promise.all([other, first].map((server) => new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))));
+        const connector = await loadConnector(METROBUS_PATH);
+        const auth = { ...connector.auth, url: `http://127.0.0.1:${port(first)}/token` } as Connector['auth'];
+
+        await expect(createFeedUrlSource({ ...connector, auth }, ENV)()).rejects.toThrow('HTTP 307');
+
+        expect(seen).toEqual([]);
+        first.close();
+        other.close();
     });
 });
 

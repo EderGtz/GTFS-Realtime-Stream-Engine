@@ -5,6 +5,7 @@
 
 import type { FleetLine, FleetPair, FleetSnapshot, FleetVehicle } from '../src/fleet/types.js';
 import { escapeHtml, formatAge } from './lib/format.js';
+import type { FreshnessState } from './panels/freshness.js';
 
 const PAIR_LIST_LENGTH = 8;
 
@@ -28,8 +29,14 @@ export function legendHtml(lines: FleetLine[], counts: ReadonlyMap<string, numbe
         </button></li>`).join('');
 }
 
-export function headlineHtml({ vehicles, pairs }: FleetSnapshot): string {
-    if (vehicles.length === 0) return '<span class="headline-text">No buses in service right now. That is normal overnight.</span>';
+export function headlineHtml({ vehicles, pairs }: Pick<FleetSnapshot, 'vehicles' | 'pairs'>, state: FreshnessState): string {
+    // A quiet night and a stopped feed look the same on the map.
+    if (vehicles.length === 0) {
+        const text = state === 'live'
+            ? 'No buses in service right now. That is normal overnight.'
+            : 'No recent positions. The feed may be down.';
+        return `<span class="headline-text">${text}</span>`;
+    }
     const together = pairs.length === 1 ? '1 pair running together' : `${pairs.length || 'no'} pairs running together`;
     const noun = vehicles.length === 1 ? 'bus' : 'buses';
     return `<span class="headline-figure">${vehicles.length}</span>

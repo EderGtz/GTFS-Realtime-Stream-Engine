@@ -17,7 +17,7 @@ import type {
     RouteHistoryResponse,
     RoutePerformanceResponse,
 } from '../../src/api/types.js';
-import type { FleetAgency, FleetLines, FleetSnapshot } from '../../src/fleet/types.js';
+import type { FleetAgency, FleetLines, FleetResponse, FleetStations } from '../../src/fleet/types.js';
 
 /**
  * Thrown for non-2xx responses so callers can branch on the status code
@@ -52,8 +52,16 @@ export function fetchFleetAgencies(): Promise<{ agencies: FleetAgency[] }> {
     return getJson('/v1/fleet');
 }
 
-export function fetchFleet(agencyId: string): Promise<FleetSnapshot> {
+export function fetchFleet(agencyId: string): Promise<FleetResponse> {
     return getJson(`/v1/fleet/${agencyId}`);
+}
+
+export function fetchFleetStations(agencyId: string): Promise<FleetStations> {
+    return getJson(`/v1/fleet/${agencyId}/stations`);
+}
+
+export function fetchRouteShapes(): Promise<FleetLines> {
+    return getJson('/v1/routes/shapes');
 }
 
 export function fetchFleetLines(agencyId: string): Promise<FleetLines> {

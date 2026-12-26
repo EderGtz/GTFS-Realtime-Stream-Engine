@@ -6,16 +6,18 @@ import * as L from 'leaflet';
 
 import type { FleetSnapshot, FleetVehicle } from '../src/fleet/types.js';
 import { countByLine, creditText, headlineHtml, legendHtml, pairsHtml, popupHtml } from './fleet-logic.js';
-import { fetchFleet, fetchFleetLines } from './lib/api.js';
-import { mustGetElement } from './lib/dom.js';
+import { fetchFleet, fetchFleetLines, fetchFleetStations } from './lib/api.js';
+import { mustGetElement, updateHtml } from './lib/dom.js';
 import { escapeHtml } from './lib/format.js';
 import { mutedTileLayer } from './lib/muted-tiles.js';
 import { busSymbol, createSymbolMarker, initSymbols, ringSymbol, type SymbolMarker } from './lib/symbol-marker.js';
 import { prefersReducedMotion } from './lib/theme.js';
-import { markDataReceived, markOffline, startFreshnessTimer } from './panels/freshness.js';
+import { currentFreshness, markDataReceived, markOffline, startFreshnessTimer } from './panels/freshness.js';
 import { initCitySwitch } from './panels/city-switch.js';
 import { initInfoToggle } from './panels/info-toggle.js';
+import { initRouteLines } from './panels/route-lines.js';
 import { initSheet, setSheetExpanded } from './panels/sheet.js';
+import { initStationView } from './panels/station-view.js';
 
 /** The last part of /map/:agencyId. */
 const AGENCY_ID = decodeURIComponent(location.pathname.split('/')[2] ?? '');
@@ -43,8 +45,9 @@ mutedTileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     updateWhenZooming: false,
 }).addTo(map);
 
-const shapeLayer = L.layerGroup().addTo(map);
 initSymbols(map);
+const routeLines = initRouteLines(map, async () => lines);
+const stationView = initStationView(map, animate);
 const busLayer = L.layerGroup().addTo(map);
 
 function updateDetailLevel(): void {
@@ -58,7 +61,6 @@ let snapshot: FleetSnapshot | null = null;
 let selectedLine: string | null = null;
 const buses = new Map<string, { marker: SymbolMarker; line: string }>();
 let rings: { marker: SymbolMarker; line: string }[] = [];
-let shapes: { layer: L.Polyline; line: string }[] = [];
 
 function highlight(marker: SymbolMarker, line: string): void {
     const element = marker.getElement();
@@ -68,17 +70,7 @@ function highlight(marker: SymbolMarker, line: string): void {
 
 function applySelection(): void {
     for (const { marker, line } of [...buses.values(), ...rings]) highlight(marker, line);
-    for (const { layer, line } of shapes) {
-        layer.setStyle({ opacity: selectedLine === null ? 0.55 : selectedLine === line ? 0.9 : 0.12 });
-    }
-}
-
-function drawShapes(): void {
-    shapeLayer.clearLayers();
-    shapes = lines.flatMap(({ id, color, paths }) => paths.map((path) => ({
-        line: id,
-        layer: L.polyline(path, { color: `#${color}`, weight: 3, opacity: 0.55, interactive: false }).addTo(shapeLayer),
-    })));
+    routeLines.highlight(selectedLine);
 }
 
 function drawBuses(fleet: FleetSnapshot, byId: ReadonlyMap<string, FleetVehicle>): void {
@@ -113,12 +105,9 @@ function drawRings(fleet: FleetSnapshot, byId: ReadonlyMap<string, FleetVehicle>
     }));
 }
 
-/** Replacing the list drops keyboard focus, so it goes back where it was. */
 function renderLegend(): void {
-    const list = mustGetElement<HTMLElement>('lines');
-    const focused = document.activeElement?.closest<HTMLElement>('#lines [data-line]')?.dataset['line'];
-    list.innerHTML = legendHtml(lines, countByLine(snapshot?.vehicles ?? []), selectedLine);
-    if (focused) list.querySelector<HTMLElement>(`[data-line="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+    const counts = countByLine(snapshot?.vehicles ?? []);
+    updateHtml(mustGetElement<HTMLElement>('lines'), legendHtml(lines, counts, selectedLine));
 }
 
 /** Once, when the first answer says which city this is. */
@@ -139,8 +128,8 @@ function render(fleet: FleetSnapshot): void {
     drawRings(fleet, byId);
     applySelection();
     renderLegend();
-    mustGetElement<HTMLElement>('headline').innerHTML = headlineHtml(fleet);
-    mustGetElement<HTMLElement>('pairs-list').innerHTML = pairsHtml(fleet.pairs, byId, colors);
+    mustGetElement<HTMLElement>('headline').innerHTML = headlineHtml(fleet, currentFreshness().state);
+    updateHtml(mustGetElement<HTMLElement>('pairs-list'), pairsHtml(fleet.pairs, byId, colors));
 }
 
 document.addEventListener('click', (event) => {
@@ -169,11 +158,15 @@ async function refresh(): Promise<void> {
         if (lines.length === 0) {
             ({ lines } = await fetchFleetLines(AGENCY_ID));
             colors = new Map(lines.map(({ id, color }) => [id, color]));
-            drawShapes();
+            await routeLines.load();
         }
         snapshot = fleet;
-        markDataReceived(Math.max(0, Date.now() - new Date(snapshot.updated_at).getTime()));
+        markDataReceived(fleet.age_seconds === null ? null : fleet.age_seconds * 1000);
         render(snapshot);
+        // The map is still useful without the stations.
+        fetchFleetStations(AGENCY_ID)
+            .then((stations) => { stationView.update(stations, colors); })
+            .catch((err: unknown) => { console.error('Stations did not load:', err); });
     } catch (err) {
         console.error('Failed to refresh:', err);
         markOffline();

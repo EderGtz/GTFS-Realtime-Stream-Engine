@@ -60,6 +60,15 @@ export function busSymbol(line: string, color: string): SymbolSpec {
     };
 }
 
+/** A station: visible from close up, always drawn when it is the open one. */
+export function stationSymbol(isOpen: boolean): SymbolSpec {
+    return {
+        className: isOpen ? 'station is-open' : 'station',
+        level: 0,
+        svg: `<circle class="hit" r="${HIT_RADIUS_PX}"/><circle class="shape"/>`,
+    };
+}
+
 /**
  * The first ring of a pair carries a "2": from afar both rings overlap, and
  * when only one vehicle has a known position its ring stands for the pair.

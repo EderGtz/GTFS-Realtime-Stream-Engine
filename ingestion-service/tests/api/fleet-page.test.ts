@@ -31,9 +31,10 @@ describe('live fleet page', () => {
 
     test('says how many buses and pairs there are', () => {
         const fleet = (vehicles: FleetVehicle[], pairs: unknown[]) => ({ vehicles, pairs } as FleetSnapshot);
-        expect(headlineHtml(fleet([bus()], []))).toContain('bus in service, no pairs running together');
-        expect(headlineHtml(fleet([bus(), bus()], [{}]))).toContain('buses in service, 1 pair running together');
-        expect(headlineHtml(fleet([], []))).toContain('No buses in service');
+        expect(headlineHtml(fleet([bus()], []), 'live')).toContain('bus in service, no pairs running together');
+        expect(headlineHtml(fleet([bus(), bus()], [{}]), 'live')).toContain('buses in service, 1 pair running together');
+        expect(headlineHtml(fleet([], []), 'live')).toContain('normal overnight');
+        expect(headlineHtml(fleet([], []), 'stale')).toContain('The feed may be down');
     });
 
     test('shows the partner of a pair in the popup', () => {

@@ -7,6 +7,14 @@ import type { FleetVehicle } from './types.js';
 /** Clocks of the provider and this server may differ a little. */
 const FUTURE_TOLERANCE_MS = 60_000;
 
+/** Newest report in the feed, from any bus, or null without a plausible one. */
+export function newestReport(entities: DecodedVehiclePosition[], nowMs: number): number | null {
+    const times = entities
+        .map(({ vehicle }) => Number(vehicle?.timestamp) * 1000)
+        .filter((time) => time <= nowMs + FUTURE_TOLERANCE_MS);
+    return times.length === 0 ? null : times.reduce((newest, time) => Math.max(newest, time));
+}
+
 /**
  * Buses in service: on a route of the static feed and seen recently. The plate
  * number that some feeds include is left out on purpose.

@@ -9,7 +9,7 @@ vi.mock('../../src/config.js', () => ({ config: {} }));
 
 import { createApp } from '../../src/api/server.js';
 
-const SNAPSHOT = { agency_id: 'metrobus-cdmx', name: 'Metrobús', vehicles: [], pairs: [] };
+const SNAPSHOT = { agency_id: 'metrobus-cdmx', name: 'Metrobús', vehicles: [], pairs: [], positions_at: null };
 
 function setUp(document: unknown) {
     const findOne = vi.fn().mockResolvedValue(document);
@@ -28,7 +28,7 @@ describe('GET /v1/fleet', () => {
         const { app, findOne } = setUp(SNAPSHOT);
         const res = await request(app).get('/v1/fleet/metrobus-cdmx');
         expect(res.status).toBe(200);
-        expect(res.body).toEqual(SNAPSHOT);
+        expect(res.body).toEqual({ ...SNAPSHOT, age_seconds: null });
         const [filter] = findOne.mock.calls[0]!;
         expect(filter._id).toBe('metrobus-cdmx:vehicles');
         const ageMs = Date.now() - Date.parse(filter.updated_at.$gte);
@@ -36,8 +36,22 @@ describe('GET /v1/fleet', () => {
         expect(ageMs).toBeLessThan(11 * 60_000);
     });
 
-    test.each(['/v1/fleet/metrobus-cdmx', '/v1/fleet/metrobus-cdmx/lines'])('%s is 404 while the feed is off', async (path) => {
+    test.each(['/v1/fleet/metrobus-cdmx', '/v1/fleet/metrobus-cdmx/lines', '/v1/fleet/metrobus-cdmx/stations', '/v1/routes/shapes'])('%s is 404 while the feed is off', async (path) => {
         expect((await request(setUp(null).app).get(path)).status).toBe(404);
+    });
+
+    test('says how old the positions are, by its own clock', async () => {
+        const { app } = setUp({ ...SNAPSHOT, positions_at: new Date(Date.now() - 90_000).toISOString() });
+        const { age_seconds: age } = (await request(app).get('/v1/fleet/metrobus-cdmx')).body;
+        expect(age).toBeGreaterThanOrEqual(90);
+        expect(age).toBeLessThan(95);
+    });
+
+    test('answers JSON for an unknown path and 400 for a malformed one', async () => {
+        const { app } = setUp(null);
+        const unknown = await request(app).get('/v1/nothing-here');
+        expect([unknown.status, unknown.body]).toEqual([404, { error: 'Not found' }]);
+        expect((await request(app).get('/v1/fleet/%E0%A4%A')).status).toBe(400);
     });
 
     test('rejects an agency that is not an identifier without asking the database', async () => {

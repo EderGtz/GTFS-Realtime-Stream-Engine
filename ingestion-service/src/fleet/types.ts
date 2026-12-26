@@ -7,6 +7,8 @@ export interface FleetLine {
     id: string;
     /** Six hexadecimal digits, checked when the static feed is read. */
     color: string;
+    /** Trains are drawn thicker than buses. */
+    rail: boolean;
     /** Simplified shapes of the line's routes. */
     paths: LatLon[][];
 }
@@ -37,14 +39,52 @@ export interface FleetAgency {
     city: string;
 }
 
+/** What the API serves. The age comes from its clock, not the browser's. */
+export interface FleetResponse extends FleetSnapshot {
+    age_seconds: number | null;
+}
+
 export interface FleetSnapshot {
     agency_id: string;
     name: string;
     attribution: string | null;
     map: { city: string; center: LatLon; zoom: number } | null;
     updated_at: string;
+    /** Newest report of any bus. A stopped feed still answers every poll. */
+    positions_at: string | null;
     vehicles: FleetVehicle[];
     pairs: FleetPair[];
+}
+
+/** Service at a station, for one line in one direction, over the last hour. */
+export interface FleetDirection {
+    line: string;
+    /** Final stops of the routes that leave from here. */
+    toward: string;
+    /** Buses seen leaving. The figures are null below 3, too few to judge. */
+    passages: number;
+    every_seconds: number | null;
+    longest_seconds: number | null;
+    /** Average wait of a rider who arrives at any moment. */
+    wait_seconds: number | null;
+    /** From the timetable. Null when it has no service at this hour. */
+    scheduled_seconds: number | null;
+    last_passage_at: string | null;
+}
+
+export interface FleetStation {
+    id: string;
+    name: string;
+    position: LatLon;
+    directions: FleetDirection[];
+}
+
+export interface FleetStations {
+    agency_id: string;
+    /** The figures cover from here to now, one hour at most. */
+    measured_since: string | null;
+    measured_at: string;
+    stations: FleetStation[];
 }
 
 export interface FleetLines {

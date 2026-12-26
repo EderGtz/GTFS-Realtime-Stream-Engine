@@ -204,7 +204,7 @@ button svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke
 [data-severity='early'] .legend-bar span { background: var(--early); }
 
 /* ── Route search ─────────────────────────────────────────────── */
-#route-search-form label { display: block; margin-bottom: var(--space-1); font-weight: 600; }
+#route-search-form label, .station-form label { display: block; margin-bottom: var(--space-1); font-weight: 600; }
 .search-field { display: flex; border: 1px solid var(--control-border); border-radius: var(--radius); }
 .search-field:focus-within { outline: 3px solid var(--link); outline-offset: 1px; }
 .search-field input {
@@ -214,8 +214,8 @@ button svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke
 .search-field input::placeholder { color: var(--ink-soft); opacity: 1; }
 .search-field .icon-button { height: 42px; }
 .search-field .icon-button:hover { background: var(--paper-sunken); }
-#route-search-message { color: var(--ink-soft); }
-#route-search-message:not(:empty) { margin-top: var(--space-2); }
+#route-search-message, .form-message { color: var(--ink-soft); }
+#route-search-message:not(:empty), .form-message:not(:empty) { margin-top: var(--space-2); }
 #route-search-message.is-error { color: var(--very-late); font-weight: 500; }
 
 /* ── Lists ────────────────────────────────────────────────────── */
@@ -407,8 +407,25 @@ details p { margin-top: var(--space-2); color: var(--ink-soft); }
     *, *::before, *::after { transition: none !important; animation: none !important; }
 }
 
+/* ── Route lines and their switch ─────────────────────────────── */
+.route-lines-pane { z-index: 350; pointer-events: none; }
+.toggle { display: flex; align-items: center; gap: var(--space-2); min-height: 44px; font-weight: 500; cursor: pointer; }
+.toggle input { width: 20px; height: 20px; margin: 0; accent-color: var(--ink); }
+
+/* ── Stations of the live fleet page ──────────────────────────── */
+.station .shape { r: 5px; fill: var(--paper); stroke: var(--ink); stroke-width: 2px; }
+.station.is-open .shape { r: 8px; stroke-width: 3px; }
+.is-far .station:not(.is-open) { display: none; }
+.station-view, .station-directions { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+.station-view #station-back { justify-self: start; margin-left: -6px; }
+#station-title { font-size: var(--text-l); outline: none; }
+.direction { padding-top: var(--space-3); border-top: 1px solid var(--rule); }
+.direction-heading { display: flex; align-items: center; gap: var(--space-2); }
+.direction-headline { margin-top: var(--space-1); font-size: var(--text-l); font-weight: 600; }
+
 /* ── Lines of the live fleet page ─────────────────────────────── */
-button .line-badge { width: 24px; height: 24px; stroke: none; }
+.line-badge { flex: none; width: 24px; height: 24px; }
+button .line-badge { stroke: none; }
 .line-badge text { fill: var(--on-severity); font: 600 13px var(--font); text-anchor: middle; }
 .route-name { text-transform: capitalize; }
 @media (max-width: 760px) {

@@ -38,8 +38,22 @@ export function hasValidPosition(
     return true;
 }
 
+/** Clocks may differ a little. Beyond this, the timestamp is wrong. */
+const MAX_FUTURE_MS = 5 * 60_000;
+/** Parked vehicles keep an old report, but none is from another week. */
+const MAX_PAST_MS = 7 * 24 * 60 * 60_000;
+
+/**
+ * One absurd time does more harm than a lost position: the analysis takes the
+ * newest one of each window as its clock.
+ */
+function isPlausibleTime(timestampMs: number, nowMs: number): boolean {
+    return timestampMs <= nowMs + MAX_FUTURE_MS && timestampMs >= nowMs - MAX_PAST_MS;
+}
+
 export function vehiclesWithValidTelemetries(
-    entities: Array<DecodedVehiclePosition>
+    entities: Array<DecodedVehiclePosition>,
+    nowMs: number = Date.now()
 ): { 
     validTelemetries: Array<IVehicleTelemetry>, 
     skippedVehicles: number 
@@ -62,7 +76,7 @@ export function vehiclesWithValidTelemetries(
         }
 
         const validTimestamp = Number(vehicle.timestamp);
-        if (!Number.isFinite(validTimestamp)) {
+        if (!Number.isFinite(validTimestamp) || !isPlausibleTime(validTimestamp * 1000, nowMs)) {
             skippedVehicles++;
             continue;
         }

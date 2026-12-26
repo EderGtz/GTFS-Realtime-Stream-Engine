@@ -42,7 +42,11 @@ export interface Connector {
         timeoutSeconds: number;
         maxPositionAgeSeconds: number;
     };
-    static: { url: string | null };
+    static: {
+        url: string | null;
+        /** Its holiday timetables are added without removing the regular one. */
+        addedServiceReplaces: boolean;
+    };
     auth: NoAuth | TokenExchangeAuth;
     /** How the live map opens. Required for snapshot feeds, which have a page. */
     map: { city: string; center: [number, number]; zoom: number } | null;
@@ -144,6 +148,7 @@ export function parseConnector(raw: unknown): Connector {
         // Only a token exchange can supply the URLs later.
         return fields[key] === null && auth.type !== 'none' ? null : httpsUrl(fields, key);
     };
+    const staticFeed = section(root, 'static');
     const delivery = parseDelivery(root);
     return {
         id: text(root, 'id'),
@@ -158,7 +163,10 @@ export function parseConnector(raw: unknown): Connector {
             timeoutSeconds: positive(realtime, 'timeoutSeconds'),
             maxPositionAgeSeconds: positive(realtime, 'maxPositionAgeSeconds'),
         },
-        static: { url: optionalUrl(section(root, 'static'), 'url') },
+        static: {
+            url: optionalUrl(staticFeed, 'url'),
+            addedServiceReplaces: staticFeed['addedServiceReplaces'] === undefined ? false : flag(staticFeed, 'addedServiceReplaces'),
+        },
         auth,
         map: parseMap(root, delivery),
         heartbeatEnv: optionalText(root, 'heartbeatEnv'),

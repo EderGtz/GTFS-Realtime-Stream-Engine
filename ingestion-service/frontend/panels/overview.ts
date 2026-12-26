@@ -5,7 +5,7 @@
  */
 
 import type { BunchingEntry, DelayEntry } from '../../src/api/types.js';
-import { mustGetElement } from '../lib/dom.js';
+import { mustGetElement, updateHtml } from '../lib/dom.js';
 import { escapeHtml } from '../lib/format.js';
 import { SEVERITIES, SLIGHT_LIMIT_SECONDS, deviationLabel, severityOf } from '../lib/severity.js';
 import type { SeverityId } from '../lib/severity.js';
@@ -95,22 +95,8 @@ function bunchingItem(event: BunchingEntry, locatable: ReadonlySet<string>): str
         : `<li class="list-button list-button--static">${content}</li>`;
 }
 
-/** Last markup per list, compared as a string: the DOM re-serializes it. */
-const renderedHtml = new WeakMap<HTMLElement, string>();
-
-/** Rewriting a list drops keyboard focus, so skip it when nothing changed. */
 function setListHtml(id: string, html: string): void {
-    const list = mustGetElement<HTMLElement>(id);
-    if (renderedHtml.get(list) === html) return;
-    const focused = document.activeElement instanceof HTMLElement && list.contains(document.activeElement)
-        ? document.activeElement.dataset['focusVehicle']
-        : undefined;
-    list.innerHTML = html;
-    renderedHtml.set(list, html);
-    if (focused === undefined) return;
-    const buttons = [...list.querySelectorAll<HTMLElement>('[data-focus-vehicle]')];
-    const next = buttons.find((button) => button.dataset['focusVehicle'] === focused) ?? buttons[0];
-    next?.focus({ preventScroll: true });
+    updateHtml(mustGetElement<HTMLElement>(id), html);
 }
 
 function renderRouteOptions(delays: DelayEntry[]): void {
