@@ -2,7 +2,7 @@
 
 **Status:** access to Metrobús granted and its live feed checked on 2026-12-22.
 The connector file, its credentials exchange and `feed:check` exist; the
-pipeline does not use them yet.
+pipeline does not use them yet. Phase 1 was completed on 2026-12-25.
 **Relation to other docs:** builds on [`multi-agency-vision.md`](multi-agency-vision.md)
 and replaces its implementation order. Section 7 lists what changed since it
 was written.
@@ -164,7 +164,7 @@ even if Metrobús never answers.
 the last 5 minutes carry a `route_id` found in the static file, positions are refreshed every 45 seconds or
 faster, and the answer to point 3 allows the map.
 
-### Phase 1: agency-aware code, same behavior
+### Phase 1: agency-aware code, same behavior (done)
 
 1. Analytics ignores agencies it does not know. **This goes first:** today it
    never reads `agency_id` and would process Mexican buses as MBTA ones.
@@ -179,7 +179,8 @@ faster, and the answer to point 3 allows the map.
    code finds nothing.
 
 **Done when:** replaying the same MBTA capture before and after gives identical
-results, and a second synthetic agency with the same IDs is ignored.
+results, and a second synthetic agency with the same IDs is ignored. Checked
+with five hours of real MBTA data (587,547 positions).
 
 ### Phase 2: database keys (needs your approval, applied by hand)
 

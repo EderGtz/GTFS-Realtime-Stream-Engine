@@ -337,6 +337,8 @@ GTFS-Realtime-Stream-Engine/
 │   ├── src/compact.py            # NDJSON.gz day → zstd Parquet; verify-then-delete
 │   └── tests/                    # pytest unit tests (no Docker)
 │
+├── connectors/                     # One JSON file per transit feed; `enabled` decides which ones are polled
+│
 ├── deploy/
 │   ├── deploy.sh                 # Runs on the server: deploy one commit, roll back on failure
 │   └── test-deploy.sh            # Its tests, with stub Docker and temporary git repos
