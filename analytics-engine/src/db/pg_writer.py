@@ -17,10 +17,12 @@ from psycopg2.extras import execute_values
 from db.pg_connection import connect_pg_with_retry
 from db.pg_schema import (
     ADD_AGENCY_DDL,
+    ADD_HEADWAY_DDL,
     ROUTE_HOURLY_STATS_DDL,
     ROUTE_HOURLY_STATS_INDEX_DDL,
     HourlyStats,
 )
+from metrics.headway import HeadwayCounts
 from utils.logger import get_logger
 
 logger = get_logger("analytics-engine.pg_writer")
@@ -51,6 +53,7 @@ def summarize_hour(
     hour: datetime,
     deviations: list[dict],
     bunched_routes: list[str],
+    headways: dict[str, HeadwayCounts] | None = None,
 ) -> list[HourlyStats]:
     """One row per route from everything stored for that hour.
 
@@ -58,6 +61,7 @@ def summarize_hour(
         deviations: documents with vehicle_id, deviation_seconds and,
             when the trip is known, route_id.
         bunched_routes: the route of every bunching event that began then.
+        headways: the counts of each route, for the routes that have them.
     """
     by_route: dict[str, list[dict]] = defaultdict(list)
     for document in deviations:
@@ -67,6 +71,7 @@ def summarize_hour(
     stats: list[HourlyStats] = []
     for route_id in sorted(by_route.keys() | bunching.keys()):
         documents = by_route.get(route_id, [])
+        headway = (headways or {}).get(route_id)
         absolute = sorted(abs(d["deviation_seconds"]) for d in documents)
         total = len(absolute)
         on_time = sum(1 for value in absolute if value <= ON_TIME_THRESHOLD_SECONDS)
@@ -80,6 +85,9 @@ def summarize_hour(
                 vehicle_count=len({d["vehicle_id"] for d in documents}),
                 on_time_pct=round(on_time / total * 100, 1) if total > 0 else 0.0,
                 bunching_events=bunching[route_id],
+                headway_passages=headway.passages if headway else None,
+                headway_bunched=headway.bunched if headway else None,
+                headway_gapped=headway.gapped if headway else None,
             )
         )
     return stats
@@ -113,6 +121,7 @@ class PgWriter:
             with self._conn.cursor() as cur:
                 cur.execute(ROUTE_HOURLY_STATS_DDL)
                 cur.execute(ADD_AGENCY_DDL)
+                cur.execute(ADD_HEADWAY_DDL)
                 cur.execute(ROUTE_HOURLY_STATS_INDEX_DDL)
             logger.info("Ensured route_hourly_stats table and index exist.")
         finally:
@@ -123,7 +132,8 @@ class PgWriter:
 
         Uses INSERT ... ON CONFLICT (agency_id, route_id, hour) DO UPDATE so that
         re-running the same hour (e.g. after a restart) replaces the
-        previous row rather than creating a duplicate.
+        previous row rather than creating a duplicate. The headway counts stay
+        when the new ones are unknown: the timetable of that day may be gone.
 
         Returns the number of rows written (0 on failure).
         """
@@ -133,14 +143,21 @@ class PgWriter:
         sql = """
             INSERT INTO route_hourly_stats
                 (agency_id, route_id, hour, avg_deviation, p95_deviation,
-                 vehicle_count, on_time_pct, bunching_events)
+                 vehicle_count, on_time_pct, bunching_events,
+                 headway_passages, headway_bunched, headway_gapped)
             VALUES %s
             ON CONFLICT (agency_id, route_id, hour) DO UPDATE SET
                 avg_deviation = EXCLUDED.avg_deviation,
                 p95_deviation = EXCLUDED.p95_deviation,
                 vehicle_count = EXCLUDED.vehicle_count,
                 on_time_pct = EXCLUDED.on_time_pct,
-                bunching_events = EXCLUDED.bunching_events
+                bunching_events = EXCLUDED.bunching_events,
+                headway_passages = COALESCE(EXCLUDED.headway_passages,
+                                            route_hourly_stats.headway_passages),
+                headway_bunched = COALESCE(EXCLUDED.headway_bunched,
+                                           route_hourly_stats.headway_bunched),
+                headway_gapped = COALESCE(EXCLUDED.headway_gapped,
+                                          route_hourly_stats.headway_gapped)
         """
 
         rows = [
@@ -153,6 +170,9 @@ class PgWriter:
                 s.vehicle_count,
                 s.on_time_pct,
                 s.bunching_events,
+                s.headway_passages,
+                s.headway_bunched,
+                s.headway_gapped,
             )
             for s in stats
         ]

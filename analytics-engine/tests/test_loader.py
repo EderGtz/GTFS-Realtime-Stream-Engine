@@ -983,3 +983,55 @@ class TestFeedTimezone:
         instant = datetime(2026, 11, 2, 5, 30, tzinfo=UTC)
         assert _agency_today("America/New_York", instant) == date(2026, 11, 2)
         assert _agency_today("America/Mexico_City", instant) == date(2026, 11, 1)
+
+
+def test_load_adds_the_scheduled_headway_of_the_day(gtfs_dir, monkeypatch):
+    monkeypatch.setattr("gtfs_static.loader._agency_today", _fixed_today)
+    pd.DataFrame(
+        [
+            {
+                "trip_id": trip,
+                "route_id": "Red",
+                "direction_id": 0,
+                "service_id": service,
+            }
+            for trip, service in (("A", "fri"), ("B", "sat"), ("C", "fri"))
+        ]
+    ).to_csv(gtfs_dir / "trips.txt", index=False)
+    pd.DataFrame(
+        [
+            {
+                "trip_id": trip,
+                "stop_sequence": 1,
+                "stop_id": "70001",
+                "arrival_time": time_of_day,
+                "departure_time": time_of_day,
+            }
+            for trip, time_of_day in (
+                ("A", "08:00:00"),
+                ("B", "08:05:00"),
+                ("C", "08:12:00"),
+            )
+        ]
+    ).to_csv(gtfs_dir / "stop_times.txt", index=False)
+    pd.DataFrame(
+        [
+            {"service_id": "fri", "date": "20261225", "exception_type": 1},
+            {"service_id": "sat", "date": "20261226", "exception_type": 1},
+        ]
+    ).to_csv(gtfs_dir / "calendar_dates.txt", index=False)
+
+    data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
+    assert not data.covers(datetime(2026, 12, 25, 17, tzinfo=UTC))
+    data.load()
+
+    lookup = data.stop_times_lookup
+    assert lookup[("C", 1)].scheduled_headway == 720
+    assert lookup[("B", 1)].scheduled_headway is None
+    # 03:00 UTC on the 27th is still the 26th there.
+    assert data.covers(datetime(2026, 12, 27, 3, tzinfo=UTC))
+    assert not data.covers(datetime(2026, 12, 27, 17, tzinfo=UTC))
+
+
+def _fixed_today(timezone, now=None):
+    return _agency_today(timezone, now or datetime(2026, 12, 25, 17, tzinfo=UTC))

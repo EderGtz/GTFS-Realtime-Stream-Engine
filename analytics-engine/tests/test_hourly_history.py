@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from db.hourly_history import MAX_HOURS_PER_WINDOW, HourlyHistory
+from metrics.headway import MAX_HEADWAY, HeadwayCounts
 
 NOON = datetime(2026, 12, 25, 12, tzinfo=UTC)
 HOUR = timedelta(hours=1)
@@ -29,6 +30,10 @@ class FakeSource:
         if self.fails:
             raise ConnectionError("mongo is down")
         return self.documents.get(start, []), []
+
+    def arrivals_between(self, start, end):
+        self.asked = (start, end)
+        return []
 
 
 class FakeSink:
@@ -159,3 +164,21 @@ def test_a_failure_keeps_the_hour_and_waits_before_trying_again(clock):
     clock["seconds"] += 61
     history.write_closed_hours()
     assert len(sink.rows) == 1
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_headways_need_the_timetable_of_that_day(clock, monkeypatch, known):
+    counts = {"1": HeadwayCounts(passages=4, bunched=1, gapped=2)}
+    monkeypatch.setattr("db.hourly_history.count_headways", lambda *_: counts)
+    source, sink = FakeSource(), FakeSink()
+    timetable = SimpleNamespace(covers=lambda hour: known)
+
+    history = HourlyHistory(source, sink, timetable)
+    see(history, source, NOON, at=NOON + 2 * HOUR)
+
+    row = sink.rows[(NOON, "1")]
+    expected = (4, 1, 2) if known else (None, None, None)
+    assert (row.headway_passages, row.headway_bunched, row.headway_gapped) == expected
+    if known:
+        assert source.asked[0] == NOON - MAX_HEADWAY
+        assert source.asked[1] > NOON + HOUR

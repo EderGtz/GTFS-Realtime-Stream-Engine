@@ -15,10 +15,12 @@ from typing import TYPE_CHECKING, Protocol
 
 from db.pg_schema import HourlyStats
 from db.pg_writer import summarize_hour
+from metrics.headway import MAX_HEADWAY, HeadwayCounts, count_headways
 from utils.logger import get_logger
 
 if TYPE_CHECKING:
     from consumer import WindowResult
+    from gtfs_static.loader import GtfsStaticData
 
 logger = get_logger("analytics-engine.hourly_history")
 
@@ -38,6 +40,7 @@ class HourSource(Protocol):
     agency_id: str
 
     def hour_documents(self, start: datetime) -> tuple[list[dict], list[str]]: ...
+    def arrivals_between(self, start: datetime, end: datetime) -> list[dict]: ...
 
 
 class HourSink(Protocol):
@@ -51,9 +54,15 @@ def _hour_of(moment: datetime) -> datetime:
 
 
 class HourlyHistory:
-    def __init__(self, source: HourSource, sink: HourSink):
+    def __init__(
+        self,
+        source: HourSource,
+        sink: HourSink,
+        timetable: GtfsStaticData | None = None,
+    ):
         self._source = source
         self._sink = sink
+        self._timetable = timetable
         self._pending: set[datetime] = set()
         self._newest_message: datetime | None = None
         self._retry_at = 0.0
@@ -105,7 +114,13 @@ class HourlyHistory:
 
     def _write(self, hour: datetime) -> None:
         deviations, bunched_routes = self._source.hour_documents(hour)
-        rows = summarize_hour(self._source.agency_id, hour, deviations, bunched_routes)
+        rows = summarize_hour(
+            self._source.agency_id,
+            hour,
+            deviations,
+            bunched_routes,
+            self._headways(hour),
+        )
         if not rows:
             return
         if self._sink.upsert_hourly_stats(rows) == len(rows):
@@ -114,3 +129,15 @@ class HourlyHistory:
         self._sink.reconnect()
         if self._sink.upsert_hourly_stats(rows) != len(rows):
             raise RuntimeError(f"Could not save the hour {hour.isoformat()}")
+
+    def _headways(self, hour: datetime) -> dict[str, HeadwayCounts]:
+        # An old hour cannot be compared with the timetable of today.
+        if self._timetable is None or not self._timetable.covers(hour):
+            return {}
+        end = hour + HOUR
+        # A little past the end too: a stop that was skipped is only known at the
+        # next arrival.
+        arrivals = self._source.arrivals_between(
+            hour - MAX_HEADWAY, end + CLOSING_GRACE
+        )
+        return count_headways(arrivals, self._timetable, hour, end)

@@ -58,7 +58,8 @@ export function createRouteHistoryRouter(
 
             const result = await pgPool.query(
                 `SELECT hour, avg_deviation, p95_deviation,
-                        vehicle_count, on_time_pct, bunching_events
+                        vehicle_count, on_time_pct, bunching_events,
+                        headway_passages, headway_bunched, headway_gapped
                  FROM route_hourly_stats
                  WHERE agency_id = $3
                    AND route_id = $1
@@ -74,6 +75,9 @@ export function createRouteHistoryRouter(
                 vehicle_count: row.vehicle_count,
                 on_time_pct: Math.round(row.on_time_pct * 10) / 10,
                 bunching_events: row.bunching_events,
+                headway_passages: row.headway_passages,
+                headway_bunched: row.headway_bunched,
+                headway_gapped: row.headway_gapped,
             }));
 
             const response: RouteHistoryResponse = {

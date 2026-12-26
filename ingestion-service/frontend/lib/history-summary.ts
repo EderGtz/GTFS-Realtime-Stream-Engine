@@ -7,6 +7,27 @@ export interface HistorySummary {
     avgDeviationSeconds: number;
     worstHour: HourlyDataPoint;
     bunchingEvents: number;
+    /** Null when no hour of the range was measured against the timetable. */
+    headway: HeadwayShares | null;
+}
+
+export interface HeadwayShares {
+    bunchedPct: number;
+    gappedPct: number;
+}
+
+/** Shares over all the hours together, so a quiet hour does not weigh as much. */
+export function headwayShares(points: HourlyDataPoint[]): HeadwayShares | null {
+    let passages = 0;
+    let bunched = 0;
+    let gapped = 0;
+    for (const point of points) {
+        passages += point.headway_passages ?? 0;
+        bunched += point.headway_bunched ?? 0;
+        gapped += point.headway_gapped ?? 0;
+    }
+    if (passages === 0) return null;
+    return { bunchedPct: (bunched / passages) * 100, gappedPct: (gapped / passages) * 100 };
 }
 
 /**
@@ -34,5 +55,6 @@ export function summarizeHistory(points: HourlyDataPoint[]): HistorySummary | nu
         avgDeviationSeconds: deviationSum / weight,
         worstHour,
         bunchingEvents: points.reduce((sum, point) => sum + point.bunching_events, 0),
+        headway: headwayShares(points),
     };
 }

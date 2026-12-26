@@ -293,6 +293,10 @@ export const SPANISH: Readonly<Record<string, string>> = {
         '{percent}%, {time}',
     'Bunching events':
         'Veces que iban pegados',
+    'Bunched at stops':
+        'Llegaron pegados',
+    'After a long gap':
+        'Llegaron tras un hueco largo',
     'Route {route}':
         'Ruta {route}',
     'Loading history':

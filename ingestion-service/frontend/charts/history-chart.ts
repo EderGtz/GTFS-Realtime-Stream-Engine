@@ -21,6 +21,7 @@ import 'chart.js/auto';
 
 import type { HourlyDataPoint } from '../../src/api/types.js';
 import { formatPct, formatSeconds } from '../lib/format.js';
+import { headwayShares, type HeadwayShares } from '../lib/history-summary.js';
 import { locale, t } from '../lib/i18n.js';
 import { cssToken, prefersReducedMotion } from '../lib/theme.js';
 import type { ChartConfiguration, TooltipItem } from 'chart.js';
@@ -157,6 +158,8 @@ interface Bucket {
     p95_max: number | null;
     vehicle_total: number;
     bunching_total: number;
+    /** Measured against the timetable; null when no hour of the bucket was. */
+    headway: HeadwayShares | null;
     /** Service hours contributing (vehicle_count > 0). */
     hours: number;
     /** Hours present but with vehicle_count = 0. */
@@ -172,6 +175,7 @@ interface BucketAcc extends Bucket {
     _pctWeightedSum: number;
     _devWeightedSum: number;
     _weight: number;
+    _points: HourlyDataPoint[];
 }
 
 function newBucket(start: Date, groupDays: number): BucketAcc {
@@ -199,17 +203,20 @@ function newBucket(start: Date, groupDays: number): BucketAcc {
         p95_max: null,
         vehicle_total: 0,
         bunching_total: 0,
+        headway: null,
         hours: 0,
         no_service: 0,
         _pctWeightedSum: 0,
         _devWeightedSum: 0,
         _weight: 0,
+        _points: [],
     };
 }
 
 function addPointToBucket(b: BucketAcc, p: HourlyDataPoint): void {
     b.vehicle_total += p.vehicle_count;
     b.bunching_total += p.bunching_events;
+    b._points.push(p);
 
     if (p.vehicle_count > 0) {
         // Genuine data — including a real 0% with vehicles in service.
@@ -295,17 +302,23 @@ function aggregateBuckets(points: HourlyDataPoint[], bucketHours: number): Bucke
     // accumulators (rest-destructuring replaces the old `delete b._x` calls —
     // the returned objects have exactly the same shape as before).
     const finished: Bucket[] = [];
-    for (const { _pctWeightedSum, _devWeightedSum, _weight, ...clean } of buckets) {
+    for (const { _pctWeightedSum, _devWeightedSum, _weight, _points, ...clean } of buckets) {
         if (_weight > 0) {
             clean.weighted_on_time = _pctWeightedSum / _weight;
             clean.weighted_avg_dev = _devWeightedSum / _weight;
         }
         // else: no service -> values stay null, the bucket renders as a
         // gap (no bar, no line segment).
+        clean.headway = headwayShares(_points);
         finished.push(clean);
     }
 
     return finished;
+}
+
+/** The share measured with the timetable, or the count of close pairs without it. */
+function bunchingText(headway: HeadwayShares | null, events: number): string {
+    return headway ? formatPct(headway.bunchedPct) + '%' : String(events);
 }
 
 // Tooltip footer of the bucket header line, making sparse buckets honest.
@@ -420,7 +433,7 @@ function drawHourly(canvas: HTMLCanvasElement, points: HourlyDataPoint[]): { des
                                 t('Avg dev') + ': ' + formatSeconds(p.avg_deviation),
                                 t('P95') + ': ' + formatSeconds(p.p95_deviation),
                                 t('Vehicles') + ': ' + p.vehicle_count,
-                                t('Bunching') + ': ' + p.bunching_events,
+                                t('Bunching') + ': ' + bunchingText(headwayShares([p]), p.bunching_events),
                             ];
                         },
                     },
@@ -549,7 +562,7 @@ function drawBuckets(
                                 // Hourly counts repeat the same vehicles, so
                                 // only their average means anything.
                                 t('Vehicles') + ': ' + Math.round(b.vehicle_total / Math.max(1, b.hours)) + ' ' + t('per hour') +
-                                    '   ' + t('Bunching') + ': ' + b.bunching_total,
+                                    '   ' + t('Bunching') + ': ' + bunchingText(b.headway, b.bunching_total),
                             ];
                         },
                     },

@@ -30,6 +30,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+from metrics.headway import scheduled_headways
 from metrics.schedule_deviation import (
     ScheduledStopTime,
     gtfs_time_to_seconds,
@@ -159,12 +160,15 @@ class GtfsStaticData:
 
         service_date = _agency_today(self.timezone)
         filtered = False
+        services_by_day: list[set[str]] = []
 
         # Filter to active service days before building lookups.
         # Only trips whose service_id is active today (± 1 day) can ever match live pings.
         # Skipped when trips.txt has no service_id column or no calendar data.
         if "service_id" in trips_df.columns:
-            active_service_ids = self._build_active_service_ids(service_date)
+            by_date = self._active_services_by_date(service_date)
+            active_service_ids = set().union(*by_date.values()) if by_date else None
+            services_by_day = list(by_date.values()) if by_date else []
             if active_service_ids is not None:
                 original_trips = len(trips_df)
                 trips_df = trips_df[
@@ -196,6 +200,12 @@ class GtfsStaticData:
                 "can apply."
             )
 
+        # Without a calendar there is no telling which trips run on the same day.
+        if services_by_day:
+            stop_times_df["scheduled_headway"] = scheduled_headways(
+                stop_times_df, trips_df, services_by_day
+            )
+
         # Build everything into local variables first.
         # The current snapshot is only replaced after all validation/building succeeds
         direction_lookup = self._build_direction_lookup(trips_df)
@@ -217,6 +227,13 @@ class GtfsStaticData:
         self._current_version = version
         self._current_service_date = service_date
         self._loaded_at = datetime.now(tz=UTC)
+
+    def covers(self, moment: datetime) -> bool:
+        """Whether the loaded services include the day of `moment`."""
+        if self._current_service_date is None:
+            return False
+        day = _agency_today(self.timezone, moment)
+        return abs(day - self._current_service_date) <= timedelta(days=1)
 
     def has_changed(self) -> bool:
         """
@@ -267,15 +284,22 @@ class GtfsStaticData:
     # --- internals ---
 
     def _build_active_service_ids(self, today: date | None = None) -> set[str] | None:
-        """Compute the set of service_ids active on `today` ± 1 day
-        (defaults to the current agency-local date).
+        """The service_ids active on any day of _active_services_by_date()."""
+        by_date = self._active_services_by_date(today)
+        return set().union(*by_date.values()) if by_date else None
+
+    def _active_services_by_date(
+        self, today: date | None = None
+    ) -> dict[str, set[str]] | None:
+        """Compute the service_ids active on `today` and on the days next to it
+        (defaults to the current agency-local date), today first.
 
         Reads calendar.txt (day-of-week patterns with date ranges) and
         calendar_dates.txt (exception dates that add/remove service).
         Returns None if neither file exists (no filtering — keep all trips), or
         when the window yields no active service at all: an empty result here
         more likely means a calendar quirk than a real service shutdown, and
-        failing open keeps the pipeline alive. Returns a set otherwise.
+        failing open keeps the pipeline alive.
 
         The ±1 day margin handles midnight-crossing trips: the consumer may
         process a ping shortly after a service-day rollover, and the
@@ -290,7 +314,7 @@ class GtfsStaticData:
 
         if today is None:
             today = _agency_today(self.timezone)
-        target_dates = [today - timedelta(days=1), today, today + timedelta(days=1)]
+        target_dates = [today, today - timedelta(days=1), today + timedelta(days=1)]
         # Kept per date: a holiday removes a service on that date only. One
         # shared set would also drop it from the days before and after.
         active_by_date: dict[str, set[str]] = {
@@ -343,8 +367,7 @@ class GtfsStaticData:
             except (pd.errors.EmptyDataError, pd.errors.ParserError):
                 logger.warning("calendar_dates.txt is empty or malformed, skipping.")
 
-        active = set().union(*active_by_date.values())
-        if not active:
+        if not any(active_by_date.values()):
             # Fail open (keep all trips) rather than build an empty lookup set
             # -- an empty result here more likely means a calendar quirk than
             # a real shutdown. Loud because the unfiltered bundle is several
@@ -356,7 +379,7 @@ class GtfsStaticData:
                 today,
             )
             return None
-        return active
+        return active_by_date
 
     def _validate_files_exist(self) -> None:
         missing = [
@@ -421,6 +444,9 @@ class GtfsStaticData:
         lookup: dict[tuple[str, int], ScheduledStopTime] = {}
 
         has_stop_id = "stop_id" in stop_times_df.columns
+        has_headway = "scheduled_headway" in stop_times_df.columns
+        # Headways repeat a lot: one shared int each, instead of a million.
+        shared_headways: dict[int, int] = {}
 
         for row in stop_times_df.itertuples():
             trip_id = str(row.trip_id)
@@ -447,6 +473,10 @@ class GtfsStaticData:
             stop_id = (
                 str(row.stop_id) if has_stop_id and pd.notna(row.stop_id) else None
             )
+            headway = None
+            if has_headway and pd.notna(row.scheduled_headway):
+                headway = int(row.scheduled_headway)
+                headway = shared_headways.setdefault(headway, headway)
 
             lookup[key] = ScheduledStopTime(
                 trip_id=trip_id,
@@ -454,6 +484,7 @@ class GtfsStaticData:
                 arrival_time=arrival_time,
                 departure_time=departure_time,
                 stop_id=stop_id,
+                scheduled_headway=headway,
             )
         return lookup
 

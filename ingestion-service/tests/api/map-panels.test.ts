@@ -34,7 +34,7 @@ import {
     resetFreshness,
 } from '../../frontend/panels/freshness.js';
 import { emptyMessage, latestVehicles, renderLoadError, renderOverview } from '../../frontend/panels/overview.js';
-import { initRouteSearch, liveFiguresHtml, searchErrorMessage } from '../../frontend/panels/route-search.js';
+import { historySummaryHtml, initRouteSearch, liveFiguresHtml, searchErrorMessage } from '../../frontend/panels/route-search.js';
 import { initSeverityFilter } from '../../frontend/panels/severity-filter.js';
 import { initSheet } from '../../frontend/panels/sheet.js';
 
@@ -67,7 +67,8 @@ function makeBunching(overrides: Partial<BunchingEntry> = {}): BunchingEntry {
 function makePoint(overrides: Partial<HourlyDataPoint> = {}): HourlyDataPoint {
     return {
         hour: '2026-12-22T12:00:00.000Z', avg_deviation: 60, p95_deviation: 120,
-        vehicle_count: 10, on_time_pct: 80, bunching_events: 1, ...overrides,
+        vehicle_count: 10, on_time_pct: 80, bunching_events: 1,
+        headway_passages: null, headway_bunched: null, headway_gapped: null, ...overrides,
     };
 }
 
@@ -249,6 +250,26 @@ describe('summarizeHistory', () => {
         expect(summary?.avgDeviationSeconds).toBeCloseTo(90);
         expect(summary?.worstHour.on_time_pct).toBe(50);
         expect(summary?.bunchingEvents).toBe(2);
+    });
+
+    test('measures bunching over all the stops, not as an average of hours', () => {
+        const summary = summarizeHistory([
+            makePoint({ headway_passages: 90, headway_bunched: 9, headway_gapped: 0 }),
+            makePoint({ headway_passages: 10, headway_bunched: 9, headway_gapped: 5 }),
+            makePoint(), // from before the timetable was used
+        ]);
+        expect(summary?.headway).toEqual({ bunchedPct: 18, gappedPct: 5 });
+    });
+
+    test('shows the count of close pairs only while there is nothing better', () => {
+        const html = (point: HourlyDataPoint) =>
+            historySummaryHtml({ route_id: '1', days: 1, data_points: [point] });
+        expect(html(makePoint())).toContain('Bunching events');
+
+        const measured = html(makePoint({ headway_passages: 50, headway_bunched: 4, headway_gapped: 3 }));
+        expect(measured).not.toContain('Bunching events');
+        expect(measured).toMatch(/Bunched at stops[^%]*8%/);
+        expect(measured).toMatch(/After a long gap[^%]*6%/);
     });
 
     test('returns null when no hour had service', () => {

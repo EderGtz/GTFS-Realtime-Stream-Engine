@@ -144,6 +144,17 @@ Both use idempotent upserts so that at-least-once delivery (from the commit-gati
 
 `persist_window` returns `{success, bunching_written, deviations_written, ...}`. Success means `bulk_write` completed without throwing a `PyMongoError` — a matched-but-not-modified document (overlap reprocessing an identical event) counts as success, not a partial write.
 
+## Hourly History and Headways
+
+`HourlyHistory` rebuilds each closed hour from MongoDB and saves one row per route in PostgreSQL. Two of its figures come from `metrics/headway.py`, which compares the time between vehicles at each stop with the timetable:
+
+- **Bunched**: under 25% of the scheduled headway. **Gapped**: over 175%. Notebook 05 compares this rule with the 100 m one, which stays for the live map.
+- A stop that a vehicle passed without stopping leaves no arrival, so its time is estimated from the arrivals before and after. Without that, the gaps doubled in the test captures.
+- The first and last stop of a trip, and any wait that spans 5 minutes without data from the whole fleet, do not count.
+- The counts are `NULL`, not zero, when they are unknown: hours from before this was measured, and routes without a timetable or direction. Saving an hour again never replaces a known count with an unknown one.
+
+Trips that are not in the timetable (`ADDED-*`) are not seen, so a route that runs many of them shows more gaps than it has.
+
 ## Commit Gating and Exponential Backoff
 
 The consumer only commits the Kafka offset after a successful persist. This is the core of the at-least-once delivery guarantee (see `docs/guarantees.md`).

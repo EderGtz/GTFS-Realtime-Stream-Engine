@@ -160,7 +160,7 @@ Refactored ingestion to publish to Kafka instead of writing directly to Mongo. D
 
 ### Phase 3 — Analytics Engine
 
-Python Kafka consumer that loads GTFS-static schedules, joins real-time pings against scheduled stop times, and computes two metrics: schedule deviation (how late is this bus) and bunching detection (are two buses on the same route within 100m for 30+ seconds). Thresholds set from real MBTA data, not guessed.
+Python Kafka consumer that loads GTFS-static schedules, joins real-time pings against scheduled stop times, and computes two metrics: schedule deviation (how late is this bus) and bunching detection (are two buses on the same route within 100m for 30+ seconds). Thresholds set from real MBTA data, not guessed. Once per hour it also measures bunching and gaps in time: how many vehicles reached a stop in under 25% or over 175% of the scheduled headway, which adapts to each route and hour.
 
 ### Phase 4 — Serving API
 

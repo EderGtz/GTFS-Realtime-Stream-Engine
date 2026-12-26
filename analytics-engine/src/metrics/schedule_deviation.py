@@ -57,6 +57,7 @@ class ScheduledStopTime:
     arrival_time: int | None  # seconds since midnight; None = no arrival scheduled
     departure_time: int | None  # seconds since midnight; None = no departure scheduled
     stop_id: str | None = None  # needed for location enrichment (2dsphere index)
+    scheduled_headway: int | None = None  # seconds since the previous trip there
 
 
 @dataclass(frozen=True)

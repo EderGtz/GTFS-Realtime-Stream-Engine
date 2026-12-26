@@ -200,3 +200,36 @@ def test_the_latest_saved_hour_is_per_agency(pg_dsn):
     assert writer.latest_hour("latest") == datetime(2026, 12, 25, 12, tzinfo=UTC)
     assert writer.latest_hour("nobody") is None
     writer.close()
+
+
+def test_arrivals_are_read_back_in_utc_and_per_agency(mongo_uri):
+    writer = MetricsWriter(mongo_uri, agency_id="mbta", db_name="arrivals")
+    other = MetricsWriter(mongo_uri, agency_id="other", db_name="arrivals")
+    writer.write_deviation_results([deviation(), deviation(NOON + 60 * MINUTE)])
+    other.write_deviation_results([deviation()])
+
+    start = NOON.to_pydatetime()
+    arrivals = writer.arrivals_between(start, start + 30 * MINUTE)
+
+    assert len(arrivals) == 1
+    assert arrivals[0]["actual_at"] == deviation().actual_at
+    writer.close()
+    other.close()
+
+
+def test_unknown_headways_do_not_erase_the_saved_ones(pg_dsn):
+    """Also with rows from before the columns existed."""
+    row = hour_stats("headways", 1.0)
+    measured = replace(row, headway_passages=9, headway_bunched=2, headway_gapped=1)
+    writer = PgWriter(pg_dsn)
+    writer.upsert_hourly_stats([row])
+    writer.upsert_hourly_stats([measured])
+    writer.upsert_hourly_stats([replace(row, avg_deviation=2.0)])
+    writer.close()
+
+    with psycopg2.connect(pg_dsn) as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT avg_deviation, headway_passages, headway_bunched, headway_gapped"
+            " FROM route_hourly_stats WHERE agency_id = 'headways'"
+        )
+        assert cur.fetchall() == [(2.0, 9, 2, 1)]

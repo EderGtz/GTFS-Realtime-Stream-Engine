@@ -16,7 +16,7 @@ import { ApiError, fetchRouteHistory, fetchRoutePerformance } from '../lib/api.j
 import { mustGetElement } from '../lib/dom.js';
 import { escapeHtml, formatPct, formatSeconds } from '../lib/format.js';
 import { locale, t } from '../lib/i18n.js';
-import { summarizeHistory } from '../lib/history-summary.js';
+import { summarizeHistory, type HistorySummary } from '../lib/history-summary.js';
 import { filterByRoute } from '../map-logic.js';
 
 /** Route IDs the API accepts. */
@@ -77,6 +77,13 @@ function hourLabel(isoTime: string): string {
     return `${weekday} ${time.getDate()}, ${hour}`;
 }
 
+/** Hours from before the timetable was used only have the count of close pairs. */
+function bunchingRows({ headway, bunchingEvents }: HistorySummary): string {
+    if (!headway) return row(t('Bunching events'), bunchingEvents.toLocaleString(locale()));
+    return row(t('Bunched at stops'), `${formatPct(headway.bunchedPct)}%`)
+        + row(t('After a long gap'), `${formatPct(headway.gappedPct)}%`);
+}
+
 export function historySummaryHtml(data: RouteHistoryResponse): string {
     const summary = summarizeHistory(data.data_points);
     if (!summary) return `<p class="empty-note">${t('This route had no service in this range.')}</p>`;
@@ -84,7 +91,7 @@ export function historySummaryHtml(data: RouteHistoryResponse): string {
         ${row(t('Stops on time'), `${formatPct(summary.onTimePct)}%`)}
         ${row(t('Average gap'), formatSeconds(summary.avgDeviationSeconds))}
         ${row(t('Worst hour'), t('{percent}% on {time}', { percent: formatPct(summary.worstHour.on_time_pct), time: hourLabel(summary.worstHour.hour) }))}
-        ${row(t('Bunching events'), summary.bunchingEvents.toLocaleString(locale()))}
+        ${bunchingRows(summary)}
     </dl>`;
 }
 

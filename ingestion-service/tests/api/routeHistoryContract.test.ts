@@ -50,6 +50,9 @@ describe('route_hourly_stats contract', () => {
             vehicle_count: 18,
             on_time_pct: 72.2,
             bunching_events: 2,
+            headway_passages: 40,
+            headway_bunched: 3,
+            headway_gapped: 1,
         };
         const pool = makeMockPool([row]);
         const app = express();

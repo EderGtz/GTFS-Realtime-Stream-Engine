@@ -24,6 +24,9 @@ CREATE TABLE IF NOT EXISTS route_hourly_stats (
     vehicle_count  INTEGER,
     on_time_pct    DOUBLE PRECISION,
     bunching_events INTEGER,
+    headway_passages INTEGER,
+    headway_bunched INTEGER,
+    headway_gapped INTEGER,
     PRIMARY KEY (agency_id, route_id, hour)
 );
 """
@@ -47,6 +50,14 @@ BEGIN
 END $$;
 """
 
+# Rows from before these columns stay NULL: unknown, which is not zero.
+ADD_HEADWAY_DDL = """
+ALTER TABLE route_hourly_stats
+    ADD COLUMN IF NOT EXISTS headway_passages INTEGER,
+    ADD COLUMN IF NOT EXISTS headway_bunched INTEGER,
+    ADD COLUMN IF NOT EXISTS headway_gapped INTEGER;
+"""
+
 
 @dataclass(frozen=True)
 class HourlyStats:
@@ -60,6 +71,11 @@ class HourlyStats:
     vehicle_count: int  # distinct vehicles observed
     on_time_pct: float  # % of deviations within ±3 min (APTA standard)
     bunching_events: int  # new bunching events first detected this hour
+    # Vehicles that reached a stop after another one, and how many came too soon or
+    # too late for the timetable (metrics/headway.py). None when it is not known.
+    headway_passages: int | None = None
+    headway_bunched: int | None = None
+    headway_gapped: int | None = None
 
 
 # Index for the history query.

@@ -52,7 +52,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import asdict
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, TypedDict
 
 from pymongo import ASCENDING, DESCENDING, MongoClient, UpdateOne
@@ -484,6 +484,28 @@ class MetricsWriter:
             {"_id": 0, "route_id": 1},
         )
         return list(deviations), [event["route_id"] for event in bunching]
+
+    def arrivals_between(self, start: datetime, end: datetime) -> list[dict]:
+        """The arrivals in [start, end), as metrics/headway.py reads them."""
+        arrivals = self.deviation_collection.find(
+            {
+                "agency_id": self.agency_id,
+                "actual_at": {"$gte": start, "$lt": end},
+                "kind": "arrival",
+            },
+            {
+                "_id": 0,
+                "vehicle_id": 1,
+                "trip_id": 1,
+                "stop_sequence": 1,
+                "actual_at": 1,
+            },
+        )
+        # MongoDB returns UTC without saying so.
+        return [
+            {**arrival, "actual_at": arrival["actual_at"].replace(tzinfo=UTC)}
+            for arrival in arrivals
+        ]
 
     def close(self) -> None:
         self.client.close()

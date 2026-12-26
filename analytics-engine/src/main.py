@@ -88,8 +88,6 @@ def main() -> None:
         db_name=config.mongo_database,
     )
     pg_writer = PgWriter(dsn=config.pg_dsn)
-    history = HourlyHistory(source=writer, sink=pg_writer)
-    history.resume(datetime.datetime.now(datetime.UTC))
 
     # data-level alerts + the pipeline_status heartbeat behind
     # GET /v1/pipeline/status. The poller's dead-man's switch lives in the
@@ -157,6 +155,12 @@ def main() -> None:
         retry_max_seconds=config.mongo_retry_max_seconds,
         retry_jitter_seconds=config.mongo_retry_jitter_seconds,
     )
+
+    # Shares the timetable of the consumer, which keeps it up to date.
+    history = HourlyHistory(
+        source=writer, sink=pg_writer, timetable=consumer.static_data
+    )
+    history.resume(datetime.datetime.now(datetime.UTC))
 
     try:
         consumer.run()

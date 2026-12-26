@@ -81,7 +81,15 @@ export interface HourlyDataPoint {
     p95_deviation: number;
     vehicle_count: number;
     on_time_pct: number;
+    /** Pairs within 100 m of each other. */
     bunching_events: number;
+    /**
+     * Vehicles that reached a stop after another one, and how many came in under
+     * 25% or over 175% of the scheduled time. Null when it was not measured.
+     */
+    headway_passages: number | null;
+    headway_bunched: number | null;
+    headway_gapped: number | null;
 }
 
 /** Full response shape for GET /v1/routes/:id/history. */

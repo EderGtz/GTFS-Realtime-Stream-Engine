@@ -264,6 +264,18 @@ describe('aggregateBuckets — no-service handling', () => {
         expect(buckets[0].vehicle_total).toBe(20);
     });
 
+    test('a bucket shares its bunching over all of its stops', async () => {
+        const aggregate = await loadAggregator();
+        const measured = { headway_passages: 50, headway_bunched: 5, headway_gapped: 0 };
+        const buckets = aggregate([
+            point(2026, 5, 2, 7, measured),
+            point(2026, 5, 2, 8, { ...measured, headway_passages: 150 }),
+            point(2026, 5, 2, 13),
+        ], 6);
+        expect(buckets[1].headway).toEqual({ bunchedPct: 5, gappedPct: 0 });
+        expect(buckets[2].headway).toBeNull();
+    });
+
     test('an all-no-service bucket becomes a gap (null values)', async () => {
         const aggregate = await loadAggregator();
         const pts = [
