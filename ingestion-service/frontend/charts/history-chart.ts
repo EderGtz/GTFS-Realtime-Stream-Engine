@@ -21,6 +21,7 @@ import 'chart.js/auto';
 
 import type { HourlyDataPoint } from '../../src/api/types.js';
 import { formatPct, formatSeconds } from '../lib/format.js';
+import { locale, t } from '../lib/i18n.js';
 import { cssToken, prefersReducedMotion } from '../lib/theme.js';
 import type { ChartConfiguration, TooltipItem } from 'chart.js';
 
@@ -50,16 +51,16 @@ function bucketHoursForDays(days: number): number {
 
 function formatHourLabel(isoString: string): string {
     const d = new Date(isoString);
-    const month = d.toLocaleString('en-US', { month: 'short' });
+    const month = d.toLocaleString(locale(), { month: 'short' });
     const day = d.getDate();
-    const hour = d.toLocaleString('en-US', { hour: 'numeric' });
+    const hour = d.toLocaleString(locale(), { hour: 'numeric' });
     return month + ' ' + day + ', ' + hour;
 }
 
 // Day-boundary tick label ("Mon 6") — the only label shown on bucketed
 // x-axes, so each day reads as its own column.
 function formatDayLabel(d: Date): string {
-    const weekday = d.toLocaleString('en-US', { weekday: 'short' });
+    const weekday = d.toLocaleString(locale(), { weekday: 'short' });
     return weekday + ' ' + d.getDate();
 }
 
@@ -186,7 +187,7 @@ function newBucket(start: Date, groupDays: number): BucketAcc {
         ? dayLabel + ' \u2013 ' + formatDayLabel(end)
         : (isMidnight
             ? dayLabel
-            : dayLabel + ', ' + start.toLocaleString('en-US', { hour: 'numeric' }));
+            : dayLabel + ', ' + start.toLocaleString(locale(), { hour: 'numeric' }));
     return {
         label: isMidnight ? dayLabel : '',
         title,
@@ -310,8 +311,8 @@ function aggregateBuckets(points: HourlyDataPoint[], bucketHours: number): Bucke
 // Tooltip footer of the bucket header line, making sparse buckets honest.
 function serviceNote(b: Bucket, bucketHours: number): string {
     return b.hours === bucketHours
-        ? 'all hours in service'
-        : b.hours + ' of ' + bucketHours + ' hours in service';
+        ? t('all hours in service')
+        : t('{hours} of {total} hours in service', { hours: b.hours, total: bucketHours });
 }
 
 // ── Drawing ──────────────────────────────────────────────────────────────
@@ -386,7 +387,7 @@ function drawHourly(canvas: HTMLCanvasElement, points: HourlyDataPoint[]): { des
         data: {
             labels: slots.map((slot) => formatHourLabel(slot.hour)),
             datasets: [{
-                label: 'On-time %',
+                label: t('On-time %'),
                 data: slots.map(({ point }) => (point && point.vehicle_count > 0 ? point.on_time_pct : null)),
                 borderColor: theme.line,
                 backgroundColor: theme.band,
@@ -415,11 +416,11 @@ function drawHourly(canvas: HTMLCanvasElement, points: HourlyDataPoint[]): { des
                             const p = slots[ctx.dataIndex]?.point;
                             if (!p) return '';
                             return [
-                                'On-time: ' + p.on_time_pct + '%',
-                                'Avg dev: ' + formatSeconds(p.avg_deviation),
-                                'P95: ' + formatSeconds(p.p95_deviation),
-                                'Vehicles: ' + p.vehicle_count,
-                                'Bunching: ' + p.bunching_events,
+                                t('On-time') + ': ' + p.on_time_pct + '%',
+                                t('Avg dev') + ': ' + formatSeconds(p.avg_deviation),
+                                t('P95') + ': ' + formatSeconds(p.p95_deviation),
+                                t('Vehicles') + ': ' + p.vehicle_count,
+                                t('Bunching') + ': ' + p.bunching_events,
                             ];
                         },
                     },
@@ -433,7 +434,7 @@ function drawHourly(canvas: HTMLCanvasElement, points: HourlyDataPoint[]): { des
                         // The full label with the date stays in the tooltip.
                         callback: function (_v: string | number, i: number) {
                             const slot = slots[i];
-                            return slot ? new Date(slot.hour).toLocaleString('en-US', { hour: 'numeric' }) : '';
+                            return slot ? new Date(slot.hour).toLocaleString(locale(), { hour: 'numeric' }) : '';
                         },
                         font: { size: 11, family: theme.fontFamily },
                         color: theme.text,
@@ -529,22 +530,26 @@ function drawBuckets(
                             if (!first) return '';
                             const b = buckets[first.dataIndex];
                             if (!b) return '';
-                            return b.title + ' \u2014 ' + bucketHours + 'h bucket (' +
-                                serviceNote(b, bucketHours) + ')';
+                            return t('{title} — {hours}h bucket ({service})', {
+                                title: b.title, hours: bucketHours, service: serviceNote(b, bucketHours),
+                            });
                         },
                         label: function (ctx: TooltipItem<'bar' | 'line'>) {
                             const b = buckets[ctx.dataIndex];
                             if (!b) return '';
                             return [
-                                'On-time: ' + formatPct(b.weighted_on_time ?? 0) + '%   (range ' +
-                                    formatPct(b.min_on_time ?? 0) + '\u2013' + formatPct(b.max_on_time ?? 0) + '%)',
-                                'Avg dev: ' + formatSeconds(b.weighted_avg_dev ?? 0) +
+                                t('On-time: {average}% (range {lowest}-{highest}%)', {
+                                    average: formatPct(b.weighted_on_time ?? 0),
+                                    lowest: formatPct(b.min_on_time ?? 0),
+                                    highest: formatPct(b.max_on_time ?? 0),
+                                }),
+                                t('Avg dev') + ': ' + formatSeconds(b.weighted_avg_dev ?? 0) +
                                     '   P95: ' + formatSeconds(b.p95_max ?? 0) +
-                                    (b.hours > 1 ? ' (worst hour)' : ''),
+                                    (b.hours > 1 ? ' (' + t('worst hour') + ')' : ''),
                                 // Hourly counts repeat the same vehicles, so
                                 // only their average means anything.
-                                'Vehicles: ' + Math.round(b.vehicle_total / Math.max(1, b.hours)) + ' per hour' +
-                                    '   Bunching: ' + b.bunching_total,
+                                t('Vehicles') + ': ' + Math.round(b.vehicle_total / Math.max(1, b.hours)) + ' ' + t('per hour') +
+                                    '   ' + t('Bunching') + ': ' + b.bunching_total,
                             ];
                         },
                     },

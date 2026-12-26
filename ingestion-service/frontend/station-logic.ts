@@ -6,6 +6,7 @@
 import type { FleetDirection, FleetStation, FleetStations } from '../src/fleet/types.js';
 import { lineBadge } from './fleet-logic.js';
 import { escapeHtml } from './lib/format.js';
+import { t } from './lib/i18n.js';
 
 const GAP_LIST_LENGTH = 5;
 /** Shorter gaps bother nobody, however far they are from the timetable. */
@@ -16,7 +17,7 @@ const WARM_UP_MS = 55 * 60_000;
 type Colors = ReadonlyMap<string, string>;
 
 export function minutes(seconds: number): string {
-    return seconds < 60 ? 'under 1 min' : `${Math.round(seconds / 60)} min`;
+    return seconds < 60 ? t('under 1 min') : `${Math.round(seconds / 60)} min`;
 }
 
 function row(label: string, value: string): string {
@@ -24,8 +25,8 @@ function row(label: string, value: string): string {
 }
 
 function lastBus(direction: FleetDirection, nowMs: number): string {
-    if (!direction.last_passage_at) return 'not seen yet';
-    return `${minutes(Math.max(0, nowMs - Date.parse(direction.last_passage_at)) / 1000)} ago`;
+    if (!direction.last_passage_at) return t('not seen yet');
+    return t('{time} ago', { time: minutes(Math.max(0, nowMs - Date.parse(direction.last_passage_at)) / 1000) });
 }
 
 function directionHtml(direction: FleetDirection, colors: Colors, nowMs: number): string {
@@ -35,38 +36,38 @@ function directionHtml(direction: FleetDirection, colors: Colors, nowMs: number)
         <section class="direction">
             <div class="direction-heading">
                 ${lineBadge(line, colors.get(line) ?? '')}
-                <h3>To ${escapeHtml(toward)}</h3>
+                <h3>${t('To {destination}', { destination: escapeHtml(toward) })}</h3>
             </div>
-            <p class="empty-note">No service at this hour.</p>
+            <p class="empty-note">${t('No service at this hour.')}</p>
         </section>`;
     }
     const headline = every === null
-        ? 'Not enough buses to say'
-        : `A bus every ${minutes(every)}`;
+        ? t('Not enough buses to say')
+        : t('A bus every {time}', { time: minutes(every) });
     return `
         <section class="direction">
             <div class="direction-heading">
                 ${lineBadge(line, colors.get(line) ?? '')}
-                <h3>To ${escapeHtml(toward)}</h3>
+                <h3>${t('To {destination}', { destination: escapeHtml(toward) })}</h3>
             </div>
             <p class="direction-headline">${headline}</p>
             <dl class="facts">
-                ${row('Timetable', scheduled === null ? 'no service at this hour' : `every ${minutes(scheduled)}`)}
-                ${wait === null ? '' : row('Average wait', minutes(wait))}
-                ${longest === null ? '' : row('Longest gap', minutes(longest))}
-                ${row('Last bus left', lastBus(direction, nowMs))}
-                ${row('Buses counted', String(direction.passages))}
+                ${row(t('Timetable'), scheduled === null ? t('no service at this hour') : t('every {time}', { time: minutes(scheduled) }))}
+                ${wait === null ? '' : row(t('Average wait'), minutes(wait))}
+                ${longest === null ? '' : row(t('Longest gap'), minutes(longest))}
+                ${row(t('Last bus left'), lastBus(direction, nowMs))}
+                ${row(t('Buses counted'), String(direction.passages))}
             </dl>
         </section>`;
 }
 
 export function measuringNote({ measured_since: since, measured_at: at }: Pick<FleetStations, 'measured_since' | 'measured_at'>): string {
-    if (!since) return 'Not measured yet.';
+    if (!since) return t('Not measured yet.');
     const elapsedMs = Date.parse(at) - Date.parse(since);
-    if (elapsedMs < 60_000) return 'The measuring has just started. The figures settle after one hour.';
+    if (elapsedMs < 60_000) return t('The measuring has just started. The figures settle after one hour.');
     return elapsedMs >= WARM_UP_MS
-        ? 'Measured over the last hour.'
-        : `Measured over the last ${minutes(elapsedMs / 1000)}. The figures settle after one hour.`;
+        ? t('Measured over the last hour.')
+        : t('Measured over the last {time}. The figures settle after one hour.', { time: minutes(elapsedMs / 1000) });
 }
 
 export function stationHtml(station: FleetStation, colors: Colors, nowMs: number): string {
@@ -93,14 +94,14 @@ export function notableGaps(stations: FleetStation[]): { station: FleetStation; 
 
 export function gapsHtml(stations: FleetStation[], colors: Colors): string {
     if (!stations.some(({ directions }) => directions.some(({ every_seconds: every }) => every !== null))) {
-        return '<li class="empty-note">Not enough buses seen yet.</li>';
+        return `<li class="empty-note">${t('Not enough buses seen yet.')}</li>`;
     }
     const gaps = notableGaps(stations);
-    if (gaps.length === 0) return '<li class="empty-note">Nothing far from the timetable.</li>';
+    if (gaps.length === 0) return `<li class="empty-note">${t('Nothing far from the timetable.')}</li>`;
     return gaps.map(({ station, direction }) => `
         <li><button type="button" class="list-button" data-open-station="${escapeHtml(station.id)}">
             ${lineBadge(direction.line, colors.get(direction.line) ?? '')}
-            <span class="list-name">${escapeHtml(station.name)}, to ${escapeHtml(direction.toward)}</span>
+            <span class="list-name">${t('{station}, to {destination}', { station: escapeHtml(station.name), destination: escapeHtml(direction.toward) })}</span>
             <span class="list-value">${minutes(direction.longest_seconds!)}</span>
         </button></li>`).join('');
 }

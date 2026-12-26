@@ -9,6 +9,7 @@ import { countByLine, creditText, headlineHtml, legendHtml, pairsHtml, popupHtml
 import { fetchFleet, fetchFleetLines, fetchFleetStations } from './lib/api.js';
 import { mustGetElement, updateHtml } from './lib/dom.js';
 import { escapeHtml } from './lib/format.js';
+import { initLanguage, t } from './lib/i18n.js';
 import { mutedTileLayer } from './lib/muted-tiles.js';
 import { busSymbol, createSymbolMarker, initSymbols, ringSymbol, type SymbolMarker } from './lib/symbol-marker.js';
 import { prefersReducedMotion } from './lib/theme.js';
@@ -18,6 +19,8 @@ import { initInfoToggle } from './panels/info-toggle.js';
 import { initRouteLines } from './panels/route-lines.js';
 import { initSheet, setSheetExpanded } from './panels/sheet.js';
 import { initStationView } from './panels/station-view.js';
+
+initLanguage();
 
 /** The last part of /map/:agencyId. */
 const AGENCY_ID = decodeURIComponent(location.pathname.split('/')[2] ?? '');
@@ -113,11 +116,11 @@ function renderLegend(): void {
 /** Once, when the first answer says which city this is. */
 function introduce(fleet: FleetSnapshot): void {
     const { name, attribution: source, map: home } = fleet;
-    document.title = `${name} Live Map`;
-    mustGetElement<HTMLElement>('page-title').textContent = `${name} Live`;
+    document.title = t('{name} Live Map', { name });
+    mustGetElement<HTMLElement>('page-title').textContent = t('{name} Live', { name });
     mustGetElement<HTMLElement>('credit').textContent = creditText(fleet);
     mustGetElement<HTMLElement>('about-credit').textContent = creditText(fleet);
-    attribution.addAttribution(`Data: ${escapeHtml(source ?? name)}`);
+    attribution.addAttribution(t('Data: {source}', { source: escapeHtml(source ?? name) }));
     if (home) map.setView(home.center, narrowScreen.matches ? home.zoom - 1 : home.zoom);
     updateDetailLevel();
 }
@@ -172,7 +175,7 @@ async function refresh(): Promise<void> {
         markOffline();
         if (snapshot) return;
         mustGetElement<HTMLElement>('headline').innerHTML =
-            '<span class="headline-text">Live data did not load. Trying again every 30 seconds.</span>';
+            `<span class="headline-text">${t('Live data did not load. Trying again every 30 seconds.')}</span>`;
     }
 }
 

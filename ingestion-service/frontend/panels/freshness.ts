@@ -6,6 +6,7 @@
 
 import type { LiveResponse, PipelineStatusResponse } from '../../src/api/types.js';
 import { formatAge } from '../lib/format.js';
+import { t } from '../lib/i18n.js';
 
 // Positions reach the map in 60 s analytics windows and are polled every 30 s,
 // so up to about 2 minutes of age is normal.
@@ -41,14 +42,14 @@ export function describeFreshness(ageMs: number | null, offline: boolean): Fresh
         return {
             state: 'offline',
             text: ageMs === null
-                ? 'Offline, retrying'
-                : `Offline, data ${formatAge(ageMs)} old`,
+                ? t('Offline, retrying')
+                : t('Offline, data {age} old', { age: formatAge(ageMs) }),
         };
     }
-    if (ageMs === null) return { state: 'loading', text: 'Waiting for vehicle positions' };
-    if (ageMs >= STALE_AFTER_MS) return { state: 'stale', text: `Feed stopped ${formatAge(ageMs)} ago` };
-    if (ageMs >= DELAYED_AFTER_MS) return { state: 'delayed', text: `Delayed, ${formatAge(ageMs)} old` };
-    return { state: 'live', text: `Live, ${formatAge(ageMs)} old` };
+    if (ageMs === null) return { state: 'loading', text: t('Waiting for vehicle positions') };
+    if (ageMs >= STALE_AFTER_MS) return { state: 'stale', text: t('Feed stopped {age} ago', { age: formatAge(ageMs) }) };
+    if (ageMs >= DELAYED_AFTER_MS) return { state: 'delayed', text: t('Delayed, {age} old', { age: formatAge(ageMs) }) };
+    return { state: 'live', text: t('Live, {age} old', { age: formatAge(ageMs) }) };
 }
 
 export function currentFreshness(): Freshness {

@@ -22,6 +22,7 @@ import {
     updateDelayMarkers,
 } from './map-logic.js';
 import { fetchLiveData, fetchPipelineStatus, fetchRouteShapes } from './lib/api.js';
+import { initLanguage } from './lib/i18n.js';
 import { mutedTileLayer } from './lib/muted-tiles.js';
 import { initSymbols } from './lib/symbol-marker.js';
 import { prefersReducedMotion } from './lib/theme.js';
@@ -39,6 +40,8 @@ import { initRouteLines } from './panels/route-lines.js';
 import { initRouteSearch } from './panels/route-search.js';
 import { initSeverityFilter, setSeverityFilter } from './panels/severity-filter.js';
 import { initSheet, setSheetExpanded } from './panels/sheet.js';
+
+initLanguage();
 
 const NARROW_SCREEN = '(max-width: 760px)';
 const VEHICLE_ZOOM = 16;

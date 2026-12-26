@@ -7,6 +7,7 @@
 import type { BunchingEntry, DelayEntry } from '../../src/api/types.js';
 import { mustGetElement, updateHtml } from '../lib/dom.js';
 import { escapeHtml } from '../lib/format.js';
+import { t } from '../lib/i18n.js';
 import { SEVERITIES, SLIGHT_LIMIT_SECONDS, deviationLabel, severityOf } from '../lib/severity.js';
 import type { SeverityId } from '../lib/severity.js';
 import type { FreshnessState } from './freshness.js';
@@ -33,9 +34,9 @@ export function latestVehicles(delays: DelayEntry[]): DelayEntry[] {
 /** Explains an empty map: a quiet night and a stopped feed look the same. */
 export function emptyMessage(state: FreshnessState): string {
     if (state === 'live') {
-        return 'No vehicle at a stop in the last 3 minutes. That is normal overnight.';
+        return t('No vehicle at a stop in the last 3 minutes. That is normal overnight.');
     }
-    return 'No recent positions. The feed or the pipeline may be down.';
+    return t('No recent positions. The feed or the pipeline may be down.');
 }
 
 function renderHeadline(delays: DelayEntry[], counts: Record<SeverityId, number>, state: FreshnessState): void {
@@ -45,11 +46,13 @@ function renderHeadline(delays: DelayEntry[], counts: Record<SeverityId, number>
         return;
     }
     const seriouslyLate = counts['late'] + counts['very-late'];
-    const noun = delays.length === 1 ? 'vehicle' : 'vehicles';
-    const verb = seriouslyLate === 1 ? 'is' : 'are';
+    const isOne = seriouslyLate === 1;
+    const text = delays.length === 1
+        ? t(isOne ? 'of {total} vehicle is more than 5&nbsp;minutes late' : 'of {total} vehicle are more than 5&nbsp;minutes late', { total: delays.length })
+        : t(isOne ? 'of {total} vehicles is more than 5&nbsp;minutes late' : 'of {total} vehicles are more than 5&nbsp;minutes late', { total: delays.length });
     headline.innerHTML = `
         <span class="headline-figure">${seriouslyLate}</span>
-        <span class="headline-text">of ${delays.length} ${noun} ${verb} more than 5&nbsp;minutes late</span>
+        <span class="headline-text">${text}</span>
     `;
 }
 
@@ -79,7 +82,7 @@ function vehicleItem(delay: DelayEntry): string {
     return `
         <li><button type="button" class="list-button" data-focus-vehicle="${escapeHtml(delay.vehicle_id)}">
             <span class="route-id">${escapeHtml(delay.route_id ?? '?')}</span>
-            <span class="list-name">${escapeHtml(delay.route_long_name ?? 'Unknown route')}</span>
+            <span class="list-name">${escapeHtml(delay.route_long_name ?? t('Unknown route'))}</span>
             <span class="list-value list-value--${severity}">${deviationLabel(delay.deviation_seconds)}</span>
         </button></li>`;
 }
@@ -89,7 +92,7 @@ function bunchingItem(event: BunchingEntry, locatable: ReadonlySet<string>): str
     const content = `
         <span class="route-id">${escapeHtml(event.route_id)}</span>
         <span class="list-name">${escapeHtml(event.vehicle_a)} + ${escapeHtml(event.vehicle_b)}</span>
-        <span class="list-value">closest ${Math.round(event.min_distance_meters)} m</span>`;
+        <span class="list-value">${t('closest {distance} m', { distance: Math.round(event.min_distance_meters) })}</span>`;
     return vehicle
         ? `<li><button type="button" class="list-button" data-focus-vehicle="${escapeHtml(vehicle)}" data-focus-pair>${content}</button></li>`
         : `<li class="list-button list-button--static">${content}</li>`;
@@ -124,7 +127,7 @@ export function renderOverview(
     const worst = latestVehicles(delays);
     setListHtml('worst-list', worst.length > 0
         ? worst.map(vehicleItem).join('')
-        : `<li class="empty-note">${hasData ? 'No vehicle is more than 5 minutes late.' : 'Unknown while positions are missing.'}</li>`);
+        : `<li class="empty-note">${hasData ? t('No vehicle is more than 5 minutes late.') : t('Unknown while positions are missing.')}</li>`);
 
     mustGetElement<HTMLElement>('bunching-section').hidden = bunching.length === 0;
     setListHtml('bunching-list', bunching
@@ -138,6 +141,6 @@ export function renderOverview(
 /** First load failed: there are no numbers to keep on screen. */
 export function renderLoadError(): void {
     mustGetElement<HTMLElement>('headline').innerHTML =
-        '<span class="headline-text">Live data did not load. Trying again every 30 seconds.</span>';
-    setListHtml('worst-list', '<li class="empty-note">Nothing to list until the data loads.</li>');
+        `<span class="headline-text">${t('Live data did not load. Trying again every 30 seconds.')}</span>`;
+    setListHtml('worst-list', `<li class="empty-note">${t('Nothing to list until the data loads.')}</li>`);
 }

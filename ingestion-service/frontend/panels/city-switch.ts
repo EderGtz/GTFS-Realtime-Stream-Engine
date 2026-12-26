@@ -7,6 +7,7 @@
 import type { FleetAgency } from '../../src/fleet/types.js';
 import { fetchFleetAgencies } from '../lib/api.js';
 import { escapeHtml } from '../lib/format.js';
+import { t } from '../lib/i18n.js';
 
 export function citySwitchHtml(agencies: FleetAgency[], currentPath: string): string {
     const pages = [
@@ -15,7 +16,7 @@ export function citySwitchHtml(agencies: FleetAgency[], currentPath: string): st
     ];
     return pages.map(({ path, city }) => {
         const current = path === currentPath ? ' aria-current="page"' : '';
-        return `<a href="${path}"${current}>${escapeHtml(city)}</a>`;
+        return `<a href="${path}"${current}>${escapeHtml(t(city))}</a>`;
     }).join('');
 }
 

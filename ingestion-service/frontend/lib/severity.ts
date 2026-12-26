@@ -6,6 +6,8 @@
  * must use the same limit or it contradicts the route panel beside it.
  */
 
+import { t } from './i18n.js';
+
 export const ON_TIME_LIMIT_SECONDS = 180;
 export const SLIGHT_LIMIT_SECONDS = 300;
 export const LATE_LIMIT_SECONDS = 600;
@@ -51,8 +53,9 @@ function wholeMinutes(deviationSeconds: number): number {
 
 export function deviationLabel(deviationSeconds: number): string {
     const severity = severityOf(deviationSeconds);
-    if (severity === 'on-time') return 'on time';
-    return `${wholeMinutes(deviationSeconds)} min ${severity === 'early' ? 'early' : 'late'}`;
+    if (severity === 'on-time') return t('on time');
+    const minutes = wholeMinutes(deviationSeconds);
+    return severity === 'early' ? t('{minutes} min early', { minutes }) : t('{minutes} min late', { minutes });
 }
 
 /** Text drawn inside the marker. Only serious delays carry a number. */

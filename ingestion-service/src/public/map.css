@@ -71,7 +71,7 @@
 
     --radius: 4px;
     --sidebar-width: 372px;
-    --sheet-peek: 187px;
+    --sheet-peek: 221px;
 }
 
 /* ── Base ─────────────────────────────────────────────────────── */
@@ -131,7 +131,14 @@ button svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke
 .sign h1 { font-size: var(--text-m); font-weight: 600; white-space: nowrap; }
 .sign-lede { color: var(--sign-text-soft); max-width: 34ch; }
 
-.city-switch { display: flex; gap: var(--space-4); margin-bottom: var(--space-2); }
+.sign-links { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-2); }
+.city-switch { display: flex; gap: var(--space-4); }
+.language-switch {
+    margin-left: auto; padding: var(--space-1) 0; min-height: 32px;
+    background: none; border: 0; color: var(--sign-text-soft); font-weight: 500;
+    text-decoration: underline; text-underline-offset: 3px;
+}
+.language-switch:hover { color: var(--sign-text); }
 .city-switch a { padding: var(--space-1) 0; color: var(--sign-text-soft); font-weight: 500; text-decoration: none; }
 .city-switch a:hover { color: var(--sign-text); }
 .city-switch a[aria-current] { color: var(--sign-text); box-shadow: inset 0 -2px var(--amber); }
@@ -287,7 +294,7 @@ details p { margin-top: var(--space-2); color: var(--ink-soft); }
 .is-far .bus .shape { r: 4.5px; stroke-width: 1px; }
 .is-far .bus text { display: none; }
 .bus.is-selected .shape { r: 9px; }
-.is-far .bus.is-selected .shape { r: 6px; }
+.is-far .bus.is-selected .shape { r: 5px; }
 
 .ring { fill: none; stroke: var(--bunched); stroke-width: 2px; }
 .ring-halo { fill: var(--paper); fill-opacity: 0.7; }
@@ -399,7 +406,7 @@ details p { margin-top: var(--space-2); color: var(--ink-soft); }
 
 /* Phones on their side: the sign alone, so a popup still fits above it. */
 @media (max-width: 760px) and (max-height: 480px) {
-    :root { --sheet-peek: 104px; }
+    :root { --sheet-peek: 138px; }
     #sidebar:not(.is-expanded) .legend { display: none; }
 }
 
@@ -430,10 +437,5 @@ button .line-badge { stroke: none; }
 .route-name { text-transform: capitalize; }
 @media (max-width: 760px) {
     #sidebar:not(.is-expanded) .legend--lines { grid-template-columns: repeat(auto-fit, minmax(40px, 1fr)); }
-    .city-switch { margin-bottom: 0; }
-    /* Room for the city links, which are hidden while the other feed is off. */
-    body:has(.city-switch:not([hidden])) { --sheet-peek: 221px; }
-}
-@media (max-width: 760px) and (max-height: 480px) {
-    body:has(.city-switch:not([hidden])) { --sheet-peek: 138px; }
+    .sign-links { margin-bottom: 0; }
 }

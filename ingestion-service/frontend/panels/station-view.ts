@@ -8,6 +8,7 @@ import type { Map as LeafletMap } from 'leaflet';
 
 import type { FleetStation, FleetStations } from '../../src/fleet/types.js';
 import { mustGetElement, updateHtml } from '../lib/dom.js';
+import { t } from '../lib/i18n.js';
 import { createSymbolMarker, stationSymbol, type SymbolMarker } from '../lib/symbol-marker.js';
 import { findStation, gapsHtml, measuringNote, stationHtml, stationOptionsHtml } from '../station-logic.js';
 import { setSheetExpanded } from './sheet.js';
@@ -94,7 +95,7 @@ export function initStationView(map: LeafletMap, animate: boolean): StationView 
             input.value = '';
             return;
         }
-        message.textContent = input.value.trim() === '' ? 'Type the name of a station.' : 'No station has that name.';
+        message.textContent = input.value.trim() === '' ? t('Type the name of a station.') : t('No station has that name.');
     });
     mustGetElement<HTMLButtonElement>('station-back').addEventListener('click', () => {
         setOpen(null);

@@ -1,5 +1,7 @@
 /** Display formatters shared across the frontend. */
 
+import { t } from './i18n.js';
+
 /**
  * Human-readable duration from seconds: "0s", "45s", "2m", "1m 30s".
  * The absolute value is formatted. Rounding happens before the split into
@@ -20,7 +22,7 @@ export function formatPct(value: number): string {
 
 /** Age label for the data-freshness indicator: "just now", "45s", "1m 30s". */
 export function formatAge(ms: number): string {
-    if (ms < 1000) return 'just now';
+    if (ms < 1000) return t('just now');
 
     const totalSec = Math.floor(ms / 1000);
     if (totalSec < 60) return `${totalSec}s`;

@@ -310,7 +310,7 @@ GTFS-Realtime-Stream-Engine/
 │   ├── frontend/                   # Map page TypeScript modules (Phase 5)
 │   │   ├── map.ts                    # Bundle entry: Leaflet map + 30s refresh loop
 │   │   ├── map-logic.ts              # Marker caches, popups, route filter
-│   │   ├── lib/                      # Shared: severity bands, typed fetch, formatting
+│   │   ├── lib/                      # Shared: severity bands, typed fetch, formatting, languages
 │   │   ├── charts/                   # history-chart.ts (Chart.js trend + bucketing)
 │   │   └── panels/                   # Overview, freshness, route view, mobile sheet
 │   ├── src/

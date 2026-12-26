@@ -5,6 +5,7 @@
 
 import type { FleetLine, FleetPair, FleetSnapshot, FleetVehicle } from '../src/fleet/types.js';
 import { escapeHtml, formatAge } from './lib/format.js';
+import { t } from './lib/i18n.js';
 import type { FreshnessState } from './panels/freshness.js';
 
 const PAIR_LIST_LENGTH = 8;
@@ -24,7 +25,7 @@ export function legendHtml(lines: FleetLine[], counts: ReadonlyMap<string, numbe
     return lines.map(({ id, color }) => `
         <li><button type="button" data-line="${escapeHtml(id)}" aria-pressed="${id === selected}">
             <span class="legend-symbol">${lineBadge(id, color)}</span>
-            <span class="legend-label">Line ${escapeHtml(id)}</span>
+            <span class="legend-label">${t('Line {line}', { line: escapeHtml(id) })}</span>
             <span class="legend-count">${counts.get(id) ?? 0}</span>
         </button></li>`).join('');
 }
@@ -33,14 +34,16 @@ export function headlineHtml({ vehicles, pairs }: Pick<FleetSnapshot, 'vehicles'
     // A quiet night and a stopped feed look the same on the map.
     if (vehicles.length === 0) {
         const text = state === 'live'
-            ? 'No buses in service right now. That is normal overnight.'
-            : 'No recent positions. The feed may be down.';
+            ? t('No buses in service right now. That is normal overnight.')
+            : t('No recent positions. The feed may be down.');
         return `<span class="headline-text">${text}</span>`;
     }
-    const together = pairs.length === 1 ? '1 pair running together' : `${pairs.length || 'no'} pairs running together`;
-    const noun = vehicles.length === 1 ? 'bus' : 'buses';
+    const count = new Set(pairs.flatMap(({ vehicle_a, vehicle_b }) => [vehicle_a, vehicle_b])).size;
+    const text = vehicles.length === 1 ? t('bus in service')
+        : count === 0 ? t('buses in service, none running together')
+        : t('buses in service, {count} running together with another', { count });
     return `<span class="headline-figure">${vehicles.length}</span>
-        <span class="headline-text">${noun} in service, ${together}</span>`;
+        <span class="headline-text">${text}</span>`;
 }
 
 export function pairsHtml(
@@ -48,7 +51,7 @@ export function pairsHtml(
     vehicles: ReadonlyMap<string, FleetVehicle>,
     colors: ReadonlyMap<string, string>,
 ): string {
-    if (pairs.length === 0) return '<li class="empty-note">None right now.</li>';
+    if (pairs.length === 0) return `<li class="empty-note">${t('None right now.')}</li>`;
     return [...pairs]
         .sort((a, b) => a.distance_meters - b.distance_meters)
         .slice(0, PAIR_LIST_LENGTH)
@@ -63,7 +66,7 @@ export function pairsHtml(
 
 /** Every provider gets its credit and the notice that this site is not theirs. */
 export function creditText({ name, attribution }: Pick<FleetSnapshot, 'name' | 'attribution'>): string {
-    return `Data: ${attribution ?? name}. Independent project, not affiliated with or endorsed by ${name}.`;
+    return t('Data: {source}. Independent project, not affiliated with or endorsed by {name}.', { source: attribution ?? name, name });
 }
 
 function row(label: string, value: string): string {
@@ -73,12 +76,12 @@ function row(label: string, value: string): string {
 export function popupHtml(vehicle: FleetVehicle, partner: FleetVehicle | undefined, distance: number | null, nowMs: number): string {
     const age = formatAge(Math.max(0, nowMs - new Date(vehicle.reported_at).getTime()));
     return `
-        <p class="popup-status">Line ${escapeHtml(vehicle.line)}</p>
+        <p class="popup-status">${t('Line {line}', { line: escapeHtml(vehicle.line) })}</p>
         <p class="popup-title route-name">${escapeHtml(vehicle.route_name)}</p>
         <dl class="popup-facts">
-            ${row('Bus', vehicle.label)}
-            ${vehicle.speed_kmh === null ? '' : row('Speed', `${Math.round(vehicle.speed_kmh)} km/h`)}
-            ${row('Position', `${age} old`)}
-            ${partner && distance !== null ? row('Running with', `${partner.label}, ${distance} m apart`) : ''}
+            ${row(t('Bus'), vehicle.label)}
+            ${vehicle.speed_kmh === null ? '' : row(t('Speed'), `${Math.round(vehicle.speed_kmh)} km/h`)}
+            ${row(t('Position'), t('{age} old', { age }))}
+            ${partner && distance !== null ? row(t('Running with'), t('{vehicle}, {distance} m apart', { vehicle: partner.label, distance })) : ''}
         </dl>`;
 }

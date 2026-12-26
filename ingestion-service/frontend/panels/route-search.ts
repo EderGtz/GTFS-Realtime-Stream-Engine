@@ -15,6 +15,7 @@ import { drawChart } from '../charts/history-chart.js';
 import { ApiError, fetchRouteHistory, fetchRoutePerformance } from '../lib/api.js';
 import { mustGetElement } from '../lib/dom.js';
 import { escapeHtml, formatPct, formatSeconds } from '../lib/format.js';
+import { locale, t } from '../lib/i18n.js';
 import { summarizeHistory } from '../lib/history-summary.js';
 import { filterByRoute } from '../map-logic.js';
 
@@ -41,49 +42,49 @@ function row(label: string, value: string): string {
 }
 
 export function searchErrorMessage(err: unknown): string {
-    if (!(err instanceof ApiError)) return 'Could not reach the server. Check your connection and try again.';
-    if (err.status === 400) return 'Route IDs use only letters, numbers and hyphens, like 28 or Green-D.';
-    if (err.status === 404) return 'No route has that ID. Try 1, 28, Red or Green-D. Vehicle numbers do not work here.';
-    if (err.status === 429) return 'Too many requests. Wait a minute and try again.';
-    return `The server failed to answer (HTTP ${err.status}). Try again in a moment.`;
+    if (!(err instanceof ApiError)) return t('Could not reach the server. Check your connection and try again.');
+    if (err.status === 400) return t('Route IDs use only letters, numbers and hyphens, like 28 or Green-D.');
+    if (err.status === 404) return t('No route has that ID. Try 1, 28, Red or Green-D. Vehicle numbers do not work here.');
+    if (err.status === 429) return t('Too many requests. Wait a minute and try again.');
+    return t('The server failed to answer (HTTP {status}). Try again in a moment.', { status: err.status });
 }
 
 export function liveFiguresHtml(data: RoutePerformanceResponse): string {
     const { deviation, bunching } = data;
     if (deviation.count === 0 && bunching.active_events === 0) {
-        return '<p class="empty-note">No vehicle on this route reached a stop in the last 3 minutes.</p>';
+        return `<p class="empty-note">${t('No vehicle on this route reached a stop in the last 3 minutes.')}</p>`;
     }
     // The API measures stop events and absolute deviations: a bus that makes
     // three stops counts three times, and early counts the same as late.
     const punctuality = deviation.count === 0 ? '' : [
-        row('Stops on time', `${formatPct(deviation.vehicles_on_time_pct)}% of ${deviation.count}`),
-        row('Average gap', formatSeconds(deviation.avg_seconds)),
-        row('95% are within', formatSeconds(deviation.p95_seconds)),
-        row('Largest gap', formatSeconds(deviation.max_seconds)),
+        row(t('Stops on time'), t('{percent}% of {count}', { percent: formatPct(deviation.vehicles_on_time_pct), count: deviation.count })),
+        row(t('Average gap'), formatSeconds(deviation.avg_seconds)),
+        row(t('95% are within'), formatSeconds(deviation.p95_seconds)),
+        row(t('Largest gap'), formatSeconds(deviation.max_seconds)),
     ].join('');
-    const closest = bunching.worst_distance_meters === null
-        ? ''
-        : `, closest ${Math.round(bunching.worst_distance_meters)} m`;
-    const pairs = row('Bunched pairs', `${bunching.active_events}${closest}`);
+    const count = bunching.active_events;
+    const pairs = row(t('Bunched pairs'), bunching.worst_distance_meters === null
+        ? String(count)
+        : t('{count}, closest {distance} m', { count, distance: Math.round(bunching.worst_distance_meters) }));
     return `<dl class="facts">${punctuality}${pairs}</dl>`;
 }
 
 /** "Mon 21, 2 AM" in the viewer's time zone, like the chart's axis. */
 function hourLabel(isoTime: string): string {
     const time = new Date(isoTime);
-    const weekday = time.toLocaleString('en-US', { weekday: 'short' });
-    const hour = time.toLocaleString('en-US', { hour: 'numeric' });
+    const weekday = time.toLocaleString(locale(), { weekday: 'short' });
+    const hour = time.toLocaleString(locale(), { hour: 'numeric' });
     return `${weekday} ${time.getDate()}, ${hour}`;
 }
 
 export function historySummaryHtml(data: RouteHistoryResponse): string {
     const summary = summarizeHistory(data.data_points);
-    if (!summary) return '<p class="empty-note">This route had no service in this range.</p>';
+    if (!summary) return `<p class="empty-note">${t('This route had no service in this range.')}</p>`;
     return `<dl class="facts">
-        ${row('Stops on time', `${formatPct(summary.onTimePct)}%`)}
-        ${row('Average gap', formatSeconds(summary.avgDeviationSeconds))}
-        ${row('Worst hour', `${formatPct(summary.worstHour.on_time_pct)}% on ${hourLabel(summary.worstHour.hour)}`)}
-        ${row('Bunching events', summary.bunchingEvents.toLocaleString('en-US'))}
+        ${row(t('Stops on time'), `${formatPct(summary.onTimePct)}%`)}
+        ${row(t('Average gap'), formatSeconds(summary.avgDeviationSeconds))}
+        ${row(t('Worst hour'), t('{percent}% on {time}', { percent: formatPct(summary.worstHour.on_time_pct), time: hourLabel(summary.worstHour.hour) }))}
+        ${row(t('Bunching events'), summary.bunchingEvents.toLocaleString(locale()))}
     </dl>`;
 }
 
@@ -123,7 +124,7 @@ export function initRouteSearch(options: RouteViewOptions): RouteView {
         idBadge.textContent = data.route_id;
         // The API only knows the name while the route has recent stops.
         openRouteName = data.route_long_name ?? openRouteName;
-        title.textContent = openRouteName ?? `Route ${data.route_id}`;
+        title.textContent = openRouteName ?? t('Route {route}', { route: data.route_id });
         live.innerHTML = liveFiguresHtml(data);
     }
 
@@ -132,7 +133,7 @@ export function initRouteSearch(options: RouteViewOptions): RouteView {
         for (const button of dayButtons) {
             button.setAttribute('aria-pressed', String(Number(button.dataset['days']) === historyDays));
         }
-        historyMessage.textContent = 'Loading history';
+        historyMessage.textContent = t('Loading history');
         historySummary.innerHTML = '';
         chartWrap.hidden = true;
 
@@ -143,14 +144,14 @@ export function initRouteSearch(options: RouteViewOptions): RouteView {
         } catch (err) {
             if (request !== historyRequest) return;
             historyMessage.textContent = err instanceof ApiError
-                ? `History did not load (HTTP ${err.status}). Pick a range to try again.`
-                : 'History did not load. Pick a range to try again.';
+                ? t('History did not load (HTTP {status}). Pick a range to try again.', { status: err.status })
+                : t('History did not load. Pick a range to try again.');
         }
     }
 
     function renderHistory(data: RouteHistoryResponse): void {
         if (data.data_points.length === 0) {
-            historyMessage.textContent = 'No history for this range yet. The pipeline adds one point per hour.';
+            historyMessage.textContent = t('No history for this range yet. The pipeline adds one point per hour.');
             return;
         }
         historyMessage.textContent = '';
@@ -168,7 +169,7 @@ export function initRouteSearch(options: RouteViewOptions): RouteView {
         }
 
         const request = ++searchRequest;
-        showMessage('Searching', false);
+        showMessage(t('Searching'), false);
         try {
             const data = await fetchRoutePerformance(routeId);
             if (request !== searchRequest) return;

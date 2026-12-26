@@ -24,7 +24,10 @@
                     <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 12.5 10 7l5.5 5.5"/></svg>
                 </button>
             </div>
-            <nav id="city-switch" class="city-switch" aria-label="City" hidden></nav>
+            <div class="sign-links">
+                <nav id="city-switch" class="city-switch" aria-label="City" hidden></nav>
+                <button type="button" id="language-switch" class="language-switch" lang="es">Español</button>
+            </div>
             <p class="sign-lede">Where the buses are right now, and which ones are running together. Not an official site.</p>
             <p id="headline"><span class="headline-text">Loading live buses</span></p>
         </header>
@@ -85,7 +88,8 @@
 
             <h3>Reading the map</h3>
             <p>Each circle is a bus with the number and color of its line. Press a line in the legend to highlight it, and press it again to show all.</p>
-            <p>A double ring marks two buses of the same route that are moving within 100 meters of each other. Riders behind them wait longer. Buses parked or waiting at a terminal are not counted.</p>
+            <p>A double ring marks two buses of the same line that are moving together, within 100 meters of each other. Riders behind them wait longer. Buses parked or waiting at a terminal are not counted.</p>
+            <p>Zoomed out, a circle covers several blocks and the two directions of a line are drawn on top of each other, so buses look closer than they are. Zoom in to see the real distance.</p>
 
             <h3>How often a bus passes</h3>
             <p>Zoom in and press a station, or search for it. The feed does not say when a bus reaches a station, so that moment is worked out from two consecutive positions along its route, usually 30 seconds apart. The figures cover the last hour at most.</p>

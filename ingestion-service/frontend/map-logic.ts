@@ -18,6 +18,7 @@ import type { LatLng, LayerGroup, Polyline, PopupOptions } from 'leaflet';
 
 import type { BunchingEntry, DelayEntry } from '../src/api/types.js';
 import { escapeHtml, formatSeconds } from './lib/format.js';
+import { t } from './lib/i18n.js';
 import { chooseLabels } from './lib/label-placement.js';
 import { deviationLabel, markerText, severityOf } from './lib/severity.js';
 import type { SeverityId } from './lib/severity.js';
@@ -99,7 +100,7 @@ function popupRow(label: string, value: string): string {
 function routeButton(routeId: string | null): string {
     if (!routeId) return '';
     const id = escapeHtml(routeId);
-    return `<button type="button" class="text-button" data-open-route="${id}">See route ${id}</button>`;
+    return `<button type="button" class="text-button" data-open-route="${id}">${t('See route {route}', { route: id })}</button>`;
 }
 
 /** One row per bunched partner, and a note for partners missing from the map. */
@@ -109,14 +110,16 @@ function partnerHtml(vehicleId: string, pairs: BunchingEntry[], located: Readonl
     for (const pair of pairs) {
         if (pair.vehicle_a !== vehicleId && pair.vehicle_b !== vehicleId) continue;
         const partner = pair.vehicle_a === vehicleId ? pair.vehicle_b : pair.vehicle_a;
-        rows += popupRow('Bunched with', `${partner}, closest ${Math.round(pair.min_distance_meters)} m`);
+        rows += popupRow(t('Bunched with'), t('{vehicle}, closest {distance} m', {
+            vehicle: partner, distance: Math.round(pair.min_distance_meters),
+        }));
         if (!located.has(partner)) notes += missingPartnerNote(partner);
     }
     return { rows, notes };
 }
 
 function missingPartnerNote(vehicleId: string): string {
-    return `<p class="popup-note">${escapeHtml(vehicleId)} is not on the map: it has not reached a stop in the last 3 minutes.</p>`;
+    return `<p class="popup-note">${t('{vehicle} is not on the map: it has not reached a stop in the last 3 minutes.', { vehicle: escapeHtml(vehicleId) })}</p>`;
 }
 
 function formatPopup(
@@ -125,18 +128,20 @@ function formatPopup(
     located: ReadonlySet<string> = new Set(),
 ): string {
     const partners = partnerHtml(entry.vehicle_id, pairs, located);
-    const title = entry.route_long_name || entry.route_id || 'Unknown route';
+    const title = entry.route_long_name || entry.route_id || t('Unknown route');
     const severity = severityOf(entry.deviation_seconds);
     const offset = formatSeconds(entry.deviation_seconds);
-    const direction = entry.deviation_seconds < 0 ? 'ahead of' : 'behind';
+    const against = entry.deviation_seconds < 0
+        ? t('{time} ahead of schedule', { time: offset })
+        : t('{time} behind schedule', { time: offset });
     return `
         <p class="popup-status popup-status--${severity}">${deviationLabel(entry.deviation_seconds)}</p>
         <p class="popup-title">${escapeHtml(title)}</p>
         <dl class="popup-facts">
-            ${popupRow('Route', entry.route_id || 'Unknown')}
-            ${popupRow('Vehicle', entry.vehicle_id)}
-            ${popupRow(`Last ${entry.kind === 'departure' ? 'departure' : 'arrival'}`, `${offset} ${direction} schedule`)}
-            ${popupRow('Trip', entry.trip_id || 'Unknown')}
+            ${popupRow(t('Route'), entry.route_id || t('Unknown'))}
+            ${popupRow(t('Vehicle'), entry.vehicle_id)}
+            ${popupRow(entry.kind === 'departure' ? t('Last departure') : t('Last arrival'), against)}
+            ${popupRow(t('Trip'), entry.trip_id || t('Unknown'))}
             ${partners.rows}
         </dl>
         ${partners.notes}
@@ -147,12 +152,12 @@ function formatPopup(
 function formatBunchingPopup(entry: BunchingEntry, missingVehicles: string[] = []): string {
     const durationMs = new Date(entry.end_time).getTime() - new Date(entry.start_time).getTime();
     return `
-        <p class="popup-status popup-status--bunched">Bunched pair</p>
-        <p class="popup-title">Two vehicles running together on route ${escapeHtml(entry.route_id || 'unknown')}</p>
+        <p class="popup-status popup-status--bunched">${t('Bunched pair')}</p>
+        <p class="popup-title">${t('Two vehicles running together on route {route}', { route: escapeHtml(entry.route_id || t('unknown')) })}</p>
         <dl class="popup-facts">
-            ${popupRow('Vehicles', `${entry.vehicle_a} + ${entry.vehicle_b}`)}
-            ${popupRow('Closest', `${Math.round(entry.min_distance_meters)} m apart`)}
-            ${popupRow('Together for', formatSeconds(durationMs / 1000))}
+            ${popupRow(t('Vehicles'), `${entry.vehicle_a} + ${entry.vehicle_b}`)}
+            ${popupRow(t('Closest'), t('{distance} m apart', { distance: Math.round(entry.min_distance_meters) }))}
+            ${popupRow(t('Together for'), formatSeconds(durationMs / 1000))}
         </dl>
         ${missingVehicles.map(missingPartnerNote).join('')}
         ${routeButton(entry.route_id)}
