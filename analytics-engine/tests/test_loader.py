@@ -542,6 +542,44 @@ class TestServiceDayFilter:
         # if it is active on adjacent days (which it is, since it runs every day).
         # The important thing: exception_type=2 does not crash and "keep_me" is preserved.
 
+    @pytest.mark.parametrize(
+        ("today", "expected"),
+        [
+            (date(2026, 12, 24), {"weekday", "holiday"}),  # eve: weekday still runs
+            (date(2026, 12, 25), {"weekday", "holiday"}),
+            (date(2026, 12, 26), {"holiday"}),  # window 25-27: no weekday service
+            (date(2026, 12, 28), {"weekday"}),
+        ],
+    )
+    def test_holiday_removal_only_affects_its_own_date(self, gtfs_dir, today, expected):
+        """A service removed on a holiday stays active on the days around it."""
+        self._write_calendar(
+            gtfs_dir,
+            [
+                {
+                    "service_id": "weekday",
+                    "monday": 1,
+                    "tuesday": 1,
+                    "wednesday": 1,
+                    "thursday": 1,
+                    "friday": 1,
+                    "saturday": 0,
+                    "sunday": 0,
+                    "start_date": "20261201",
+                    "end_date": "20261231",
+                }
+            ],
+        )
+        self._write_calendar_dates(
+            gtfs_dir,
+            [
+                {"service_id": "weekday", "date": "20261225", "exception_type": 2},
+                {"service_id": "holiday", "date": "20261225", "exception_type": 1},
+            ],
+        )
+        data = GtfsStaticData(gtfs_dir)
+        assert data._build_active_service_ids(today) == expected
+
     def test_service_day_filter_reduces_trips(self, gtfs_dir):
         """Trips with inactive service_id should be filtered out when calendar exists."""
         # Add a service_id column to trips and a calendar that marks

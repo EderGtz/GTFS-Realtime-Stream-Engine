@@ -288,7 +288,11 @@ class GtfsStaticData:
         if today is None:
             today = _agency_today()
         target_dates = [today - timedelta(days=1), today, today + timedelta(days=1)]
-        active: set[str] = set()
+        # Kept per date: a holiday removes a service on that date only. One
+        # shared set would also drop it from the days before and after.
+        active_by_date: dict[str, set[str]] = {
+            d.strftime("%Y%m%d"): set() for d in target_dates
+        }
 
         # calendar.txt: service_id active on a date if the day-of-week flag
         # is 1 AND the date falls within start_date..end_date.
@@ -312,11 +316,9 @@ class GtfsStaticData:
                     end = str(row.end_date)
                     for d in target_dates:
                         d_str = d.strftime("%Y%m%d")
-                        if start <= d_str <= end:
-                            day_idx = d.weekday()  # Monday=0
-                            if getattr(row, day_cols[day_idx], 0) == 1:
-                                active.add(str(row.service_id))
-                                break
+                        day_col = day_cols[d.weekday()]  # Monday=0
+                        if start <= d_str <= end and getattr(row, day_col, 0) == 1:
+                            active_by_date[d_str].add(str(row.service_id))
             except (pd.errors.EmptyDataError, pd.errors.ParserError):
                 logger.warning("calendar.txt is empty or malformed, skipping.")
 
@@ -327,19 +329,18 @@ class GtfsStaticData:
                     calendar_dates_path,
                     dtype={"service_id": str, "date": str},
                 )
-                target_strs = {d.strftime("%Y%m%d") for d in target_dates}
                 for row in cal_dates.itertuples():
-                    d_str = str(row.date)
-                    if d_str not in target_strs:
+                    active_on_date = active_by_date.get(str(row.date))
+                    if active_on_date is None:
                         continue
-                    sid = str(row.service_id)
                     if int(row.exception_type) == 1:
-                        active.add(sid)
+                        active_on_date.add(str(row.service_id))
                     elif int(row.exception_type) == 2:
-                        active.discard(sid)
+                        active_on_date.discard(str(row.service_id))
             except (pd.errors.EmptyDataError, pd.errors.ParserError):
                 logger.warning("calendar_dates.txt is empty or malformed, skipping.")
 
+        active = set().union(*active_by_date.values())
         if not active:
             # Fail open (keep all trips) rather than build an empty lookup set
             # -- an empty result here more likely means a calendar quirk than
