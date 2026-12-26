@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import type { ApiCollections } from '../../db/connection.js';
 import type { PipelineStatusResponse } from '../types.js';
+import { AGENCY_ID } from '../agency.js';
 import { logger } from '../../utils/logger.js';
 
 /**
@@ -10,7 +11,7 @@ import { logger } from '../../utils/logger.js';
  * Kafka consumer lag, last GTFS-static reload, the   ping-matching counters,
  * and any data-level alerts currently firing.
  *
- * Data source: the single `pipeline_status` document the analytics engine
+ * Data source: the agency's document in `pipeline_status`, which the analytics engine
  * upserts every processing window (analytics-engine db/writer.py). The API
  * stays a read-only projection over MongoDB — no extra infrastructure paths.
  * Staleness is a first-class signal: `status_age_seconds` shows when the
@@ -26,7 +27,7 @@ export function createPipelineStatusRouter(collections: ApiCollections): Router 
     router.get('/pipeline/status', async (_req, res, next) => {
         try {
             const doc = await collections.pipelineStatus.findOne(
-                { _id: 'pipeline_status' },
+                { _id: AGENCY_ID },
                 { projection: { _id: 0 } },
             );
             if (!doc) {

@@ -31,6 +31,7 @@ from psycopg2.extras import execute_values
 
 from db.pg_connection import connect_pg_with_retry
 from db.pg_schema import (
+    ADD_AGENCY_DDL,
     ROUTE_HOURLY_STATS_DDL,
     ROUTE_HOURLY_STATS_INDEX_DDL,
     HourlyStats,
@@ -76,7 +77,8 @@ class HourlyAccumulator:
             pg_writer.upsert_hourly_stats(flushed)
     """
 
-    def __init__(self) -> None:
+    def __init__(self, agency_id: str) -> None:
+        self.agency_id = agency_id
         self._current_hour: datetime | None = None
         # Per-route accumulators for the current hour.
         # deviations: list of |deviation_seconds| values (for p95)
@@ -161,6 +163,7 @@ class HourlyAccumulator:
 
             stats.append(
                 HourlyStats(
+                    agency_id=self.agency_id,
                     route_id=route_id,
                     hour=hour,
                     avg_deviation=(sum(sorted_devs) / total) if total > 0 else 0.0,
@@ -209,6 +212,7 @@ class PgWriter:
         try:
             with self._conn.cursor() as cur:
                 cur.execute(ROUTE_HOURLY_STATS_DDL)
+                cur.execute(ADD_AGENCY_DDL)
                 cur.execute(ROUTE_HOURLY_STATS_INDEX_DDL)
             logger.info("Ensured route_hourly_stats table and index exist.")
         finally:
@@ -217,7 +221,7 @@ class PgWriter:
     def upsert_hourly_stats(self, stats: list[HourlyStats]) -> int:
         """Upsert a batch of HourlyStats rows.
 
-        Uses INSERT ... ON CONFLICT (route_id, hour) DO UPDATE so that
+        Uses INSERT ... ON CONFLICT (agency_id, route_id, hour) DO UPDATE so that
         re-running the same hour (e.g. after a restart) replaces the
         previous row rather than creating a duplicate.
 
@@ -228,10 +232,10 @@ class PgWriter:
 
         sql = """
             INSERT INTO route_hourly_stats
-                (route_id, hour, avg_deviation, p95_deviation,
+                (agency_id, route_id, hour, avg_deviation, p95_deviation,
                  vehicle_count, on_time_pct, bunching_events)
             VALUES %s
-            ON CONFLICT (route_id, hour) DO UPDATE SET
+            ON CONFLICT (agency_id, route_id, hour) DO UPDATE SET
                 avg_deviation = EXCLUDED.avg_deviation,
                 p95_deviation = EXCLUDED.p95_deviation,
                 vehicle_count = EXCLUDED.vehicle_count,
@@ -241,6 +245,7 @@ class PgWriter:
 
         rows = [
             (
+                s.agency_id,
                 s.route_id,
                 s.hour,
                 s.avg_deviation,

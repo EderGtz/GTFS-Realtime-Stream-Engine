@@ -12,7 +12,9 @@ considering the main objetive: to built a /live endpoint, not a /history one. Fo
 if two vehicles have a bunching event at 10:00 and are still bunched at 10:05, there won't
 be 5 records on the database, but only one that have been updated.
 
-- Bunching events: natural key (route_id, direction_id, vehicle_a, vehicle_b,
+Every key starts with agency_id: route and vehicle ids repeat across agencies.
+
+- Bunching events: natural key (agency_id, route_id, direction_id, vehicle_a, vehicle_b,
   start_time). We explicitly include `start_time` in the database key—unlike the
   in-memory tracker—so that if the same two vehicles bunch, separate, and
   coincidentally bunch again hours later, the new incident creates a separate
@@ -27,7 +29,8 @@ be 5 records on the database, but only one that have been updated.
   full audit history of every intermediate update is real future work, not
   required for that goal.
 
-- Schedule deviations: natural key (vehicle_id, trip_id, stop_sequence, kind).
+- Schedule deviations: natural key (agency_id, vehicle_id, trip_id, stop_sequence,
+  kind, scheduled_at). scheduled_at separates the same trip on different days.
   First-arrival/last-departure collapsing is idempotent by construction, so this
   isn't an "update" case the way bunching is; the upsert here is a second,
   PERSISTENT layer of duplicate protection, since _DeviationResultTracker's dedup
@@ -68,10 +71,13 @@ logger = get_logger("analytics-engine.writer")
 BUNCHING_COLLECTION = "bunching_events"
 DEVIATION_COLLECTION = "schedule_deviations"
 # single-document heartbeat of the analytics pipeline itself,
-# read by the API's GET /v1/pipeline/status. Single doc (fixed _id), upserted
+# read by the API's GET /v1/pipeline/status. Upserted in place
 # per window -- it reports CURRENT state, so history would only add TTL churn.
 PIPELINE_STATUS_COLLECTION = "pipeline_status"
-PIPELINE_STATUS_DOC_ID = "pipeline_status"
+# One document per agency, whose _id is the agency id.
+
+# The only agency there was before documents carried agency_id.
+LEGACY_AGENCY_ID = "mbta"
 
 
 def _connect_with_retry(
@@ -104,7 +110,7 @@ def _connect_with_retry(
 
 
 def build_bunching_operations(
-    actions: list[tuple[str, BunchingEvent]],
+    actions: list[tuple[str, BunchingEvent]], agency_id: str
 ) -> list[UpdateOne]:
     """
     Pure function: turns (action, event) pairs into upsert operations, with no
@@ -121,6 +127,7 @@ def build_bunching_operations(
     operations = []
     for action, event in actions:
         key = {
+            "agency_id": agency_id,
             "route_id": event.route_id,
             "direction_id": event.direction_id,
             "vehicle_a": event.vehicle_a,
@@ -140,7 +147,9 @@ def build_bunching_operations(
     return operations
 
 
-def build_deviation_operations(results: list[DeviationResult]) -> list[UpdateOne]:
+def build_deviation_operations(
+    results: list[DeviationResult], agency_id: str
+) -> list[UpdateOne]:
     """
     Pure function, same reasoning as build_bunching_operations() above.
 
@@ -153,15 +162,16 @@ def build_deviation_operations(results: list[DeviationResult]) -> list[UpdateOne
 
     for result in results:
         key = {
+            "agency_id": agency_id,
             "vehicle_id": result.vehicle_id,
             "trip_id": result.trip_id,
             "stop_sequence": result.stop_sequence,
             "kind": result.kind,
+            "scheduled_at": result.scheduled_at.to_pydatetime(),
         }
 
         document = {
             **key,
-            "scheduled_at": result.scheduled_at.to_pydatetime(),
             "actual_at": result.actual_at.to_pydatetime(),
             "deviation_seconds": result.deviation_seconds,
         }
@@ -191,6 +201,7 @@ def _matching_document(stats: MatchingStats) -> dict:
 
 def build_pipeline_status_document(
     result: WindowResult,
+    agency_id: str,
     cumulative_matching: MatchingStats,
     active_alerts: list[str],
     now: datetime,
@@ -202,7 +213,7 @@ def build_pipeline_status_document(
     stopped) from "fresh doc reporting bad numbers".
     """
     doc: dict = {
-        "_id": PIPELINE_STATUS_DOC_ID,
+        "_id": agency_id,
         "reported_at": now,
         "window_total_records": result.total_records,
         "alerts": active_alerts,
@@ -232,7 +243,7 @@ class MetricsWriter:
     MongoDB. One instance per running consumer; safe to call repeatedly, once per
     window, from AnalyticsConsumer's on_window_result callback:
 
-        writer = MetricsWriter(mongo_uri)
+        writer = MetricsWriter(mongo_uri, agency_id="mbta")
 
         def on_window_result(result: WindowResult) -> None:
             persist_window_result = writer.persist_window(result)
@@ -240,7 +251,8 @@ class MetricsWriter:
         consumer = AnalyticsConsumer(..., on_window_result=on_window_result)
     """
 
-    def __init__(self, mongo_uri: str, db_name: str = "gtfs_realtime"):
+    def __init__(self, mongo_uri: str, agency_id: str, db_name: str = "gtfs_realtime"):
+        self.agency_id = agency_id
         self.client = _connect_with_retry(mongo_uri)
         self.db = self.client[db_name]
 
@@ -249,13 +261,45 @@ class MetricsWriter:
         self.pipeline_status_collection: Collection = self.db[
             PIPELINE_STATUS_COLLECTION
         ]
+        self._add_agency_to_legacy_documents()
         self._ensure_indexes()
+        self._drop_legacy_keys()
+
+    def _legacy_keys(self) -> list[tuple[Collection, str]]:
+        """Unique indexes from before the keys had an agency."""
+        return [
+            (collection, name)
+            for collection, name in (
+                (self.bunching_collection, "bunching_natural_key"),
+                (self.deviation_collection, "deviation_natural_key"),
+            )
+            if name in collection.index_information()
+        ]
+
+    def _add_agency_to_legacy_documents(self) -> None:
+        # The old index marks a pending migration, so a normal start does not
+        # scan the collections.
+        for collection, _ in self._legacy_keys():
+            logger.info("Adding agency_id to the documents of %s...", collection.name)
+            result = collection.update_many(
+                {"agency_id": {"$exists": False}},
+                {"$set": {"agency_id": LEGACY_AGENCY_ID}},
+            )
+            logger.info("Updated %d document(s).", result.modified_count)
+
+    def _drop_legacy_keys(self) -> None:
+        # Last, so an interrupted migration runs again on the next start. The
+        # old keys must go: they reject a second agency with the same ids.
+        for collection, name in self._legacy_keys():
+            collection.drop_index(name)
+            logger.info("Dropped the old key %s.", name)
 
     def _ensure_indexes(self) -> None:
         # Natural-key uniqueness enforced at the database level, not relied on
         # via the in-memory trackers alone, which reset on every consumer restart.
         self.bunching_collection.create_index(
             [
+                ("agency_id", ASCENDING),
                 ("route_id", ASCENDING),
                 ("direction_id", ASCENDING),
                 ("vehicle_a", ASCENDING),
@@ -263,17 +307,19 @@ class MetricsWriter:
                 ("start_time", ASCENDING),
             ],
             unique=True,
-            name="bunching_natural_key",
+            name="bunching_agency_key",
         )
         self.deviation_collection.create_index(
             [
+                ("agency_id", ASCENDING),
                 ("vehicle_id", ASCENDING),
                 ("trip_id", ASCENDING),
                 ("stop_sequence", ASCENDING),
                 ("kind", ASCENDING),
+                ("scheduled_at", ASCENDING),
             ],
             unique=True,
-            name="deviation_natural_key",
+            name="deviation_agency_key",
         )
         # Geospatial index on deviation documents that carry a location
         # (enriched from GTFS-static stop coordinates in consumer.py).
@@ -333,7 +379,7 @@ class MetricsWriter:
         if not actions:
             return 0
 
-        operations = build_bunching_operations(actions)
+        operations = build_bunching_operations(actions, self.agency_id)
 
         try:
             self.bunching_collection.bulk_write(operations, ordered=False)
@@ -351,7 +397,7 @@ class MetricsWriter:
     def write_deviation_results(self, results: list[DeviationResult]) -> int:
         if not results:
             return 0
-        operations = build_deviation_operations(results)
+        operations = build_deviation_operations(results, self.agency_id)
         try:
             self.deviation_collection.bulk_write(operations, ordered=False)
             return len(operations)
@@ -376,13 +422,13 @@ class MetricsWriter:
         }
 
     def write_pipeline_status(self, doc: dict) -> bool:
-        """Upsert the single pipeline_status document. Failures are
+        """Upsert this agency's pipeline_status document. Failures are
         logged and reported as False -- a stale status doc is itself a signal
         (GET /v1/pipeline/status exposes its age) and must not disturb the
         metrics write path."""
         try:
             self.pipeline_status_collection.replace_one(
-                {"_id": PIPELINE_STATUS_DOC_ID}, doc, upsert=True
+                {"_id": self.agency_id}, doc, upsert=True
             )
             return True
         except PyMongoError:
@@ -398,7 +444,10 @@ class MetricsWriter:
         the volume alert fire on an outage that has nothing to do with the
         data."""
         return self.deviation_collection.count_documents(
-            {"actual_at": {"$gte": start, "$lt": end}}
+            {
+                "agency_id": self.agency_id,
+                "actual_at": {"$gte": start, "$lt": end},
+            }
         )
 
     def close(self) -> None:

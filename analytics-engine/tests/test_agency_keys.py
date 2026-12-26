@@ -1,0 +1,146 @@
+"""
+The agency in the storage keys, against real databases: ids repeated in another
+agency stay apart, and data written before the change is migrated once.
+"""
+
+from datetime import UTC, datetime
+
+import pandas as pd
+import psycopg2
+import pytest
+from testcontainers.mongodb import MongoDbContainer
+from testcontainers.postgres import PostgresContainer
+
+from db.pg_schema import HourlyStats
+from db.pg_writer import PgWriter
+from db.writer import MetricsWriter
+from metrics.bunching import BunchingEvent
+from metrics.schedule_deviation import DeviationResult
+
+NOON = pd.Timestamp("2026-12-25T12:00:00Z")
+MINUTE = pd.Timedelta(minutes=1)
+
+
+@pytest.fixture(scope="module")
+def mongo_uri():
+    with MongoDbContainer("mongo:7.0") as container:
+        yield container.get_connection_url()
+
+
+@pytest.fixture(scope="module")
+def pg_dsn():
+    with PostgresContainer("postgres:16-alpine", driver=None) as container:
+        yield container.get_connection_url()
+
+
+def deviation(scheduled_at: pd.Timestamp = NOON) -> DeviationResult:
+    return DeviationResult(
+        vehicle_id="1001",
+        trip_id="t1",
+        stop_sequence=1,
+        kind="arrival",
+        scheduled_at=scheduled_at,
+        actual_at=scheduled_at + MINUTE,
+        deviation_seconds=60.0,
+    )
+
+
+def pair() -> BunchingEvent:
+    return BunchingEvent(
+        route_id="1",
+        direction_id=0,
+        vehicle_a="1001",
+        vehicle_b="1002",
+        start_time=NOON,
+        end_time=NOON + MINUTE,
+        observation_count=2,
+        min_distance_meters=10.0,
+    )
+
+
+def hour_stats(agency_id: str, avg_deviation: float) -> HourlyStats:
+    return HourlyStats(
+        agency_id=agency_id,
+        route_id="1",
+        hour=datetime(2026, 12, 25, 12, tzinfo=UTC),
+        avg_deviation=avg_deviation,
+        p95_deviation=1.0,
+        vehicle_count=1,
+        on_time_pct=100.0,
+        bunching_events=0,
+    )
+
+
+def test_two_agencies_with_the_same_ids_keep_their_own_documents(mongo_uri):
+    for agency_id in ("mbta", "other"):
+        writer = MetricsWriter(mongo_uri, agency_id=agency_id, db_name="two_agencies")
+        for _ in range(2):  # the second write updates, never duplicates
+            assert writer.write_deviation_results([deviation()]) == 1
+            assert writer.write_bunching_actions([("new", pair())]) == 1
+
+    for collection in (writer.deviation_collection, writer.bunching_collection):
+        assert sorted(d["agency_id"] for d in collection.find()) == ["mbta", "other"]
+    writer.close()
+
+
+def test_the_same_trip_on_another_day_is_another_document(mongo_uri):
+    writer = MetricsWriter(mongo_uri, agency_id="mbta", db_name="two_days")
+
+    writer.write_deviation_results([deviation()])
+    writer.write_deviation_results([deviation(NOON + pd.Timedelta(days=1))])
+
+    assert writer.deviation_collection.count_documents({}) == 2
+    writer.close()
+
+
+def test_old_mongodb_documents_are_migrated_on_start(mongo_uri):
+    writer = MetricsWriter(mongo_uri, agency_id="mbta", db_name="legacy")
+    deviations, bunching = writer.deviation_collection, writer.bunching_collection
+    writer.write_deviation_results([deviation()])
+    writer.write_bunching_actions([("new", pair())])
+    for collection in (deviations, bunching):
+        collection.update_many({}, {"$unset": {"agency_id": ""}})
+    deviations.drop_index("deviation_agency_key")
+    deviations.create_index(
+        [("vehicle_id", 1), ("trip_id", 1), ("stop_sequence", 1), ("kind", 1)],
+        unique=True,
+        name="deviation_natural_key",
+    )
+    bunching.drop_index("bunching_agency_key")
+    bunching.create_index("start_time", unique=True, name="bunching_natural_key")
+
+    migrated = MetricsWriter(mongo_uri, agency_id="mbta", db_name="legacy")
+    migrated.write_deviation_results([deviation()])
+    migrated.write_bunching_actions([("update", pair())])
+
+    assert [d["agency_id"] for d in deviations.find()] == ["mbta"]
+    assert [d["agency_id"] for d in bunching.find()] == ["mbta"]
+    assert "deviation_natural_key" not in deviations.index_information()
+    assert "bunching_natural_key" not in bunching.index_information()
+    writer.close()
+    migrated.close()
+
+
+def test_old_postgres_rows_are_migrated_once_and_agencies_stay_apart(pg_dsn):
+    with psycopg2.connect(pg_dsn) as conn, conn.cursor() as cur:
+        cur.execute("""
+            CREATE TABLE route_hourly_stats (
+                route_id TEXT NOT NULL, hour TIMESTAMPTZ NOT NULL,
+                avg_deviation DOUBLE PRECISION, p95_deviation DOUBLE PRECISION,
+                vehicle_count INTEGER, on_time_pct DOUBLE PRECISION,
+                bunching_events INTEGER, PRIMARY KEY (route_id, hour)
+            );
+            INSERT INTO route_hourly_stats
+            VALUES ('1', '2026-12-25 12:00+00', 5, 5, 5, 5, 5);
+        """)
+
+    for _ in range(2):
+        writer = PgWriter(pg_dsn)
+        assert writer.upsert_hourly_stats([hour_stats("other", 9.0)]) == 1
+        writer.close()
+
+    with psycopg2.connect(pg_dsn) as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT agency_id, avg_deviation FROM route_hourly_stats ORDER BY 1"
+        )
+        assert cur.fetchall() == [("mbta", 5.0), ("other", 9.0)]

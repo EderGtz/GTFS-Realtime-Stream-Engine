@@ -20,8 +20,8 @@ A failed write is also retried without a restart. The window's computed result s
 
 To safely support the at-least-once delivery model without duplicating data, all metric persistence is idempotent. Computed Phase 3 metrics are persisted using MongoDB `Upsert` operations backed by database-level unique indexes.
 
-*   **Bunching Events Key:** `route_id`, `direction_id`, `vehicle_a`, `vehicle_b`, `start_time`
-*   **Schedule Deviations Key:** `vehicle_id`, `trip_id`, `stop_sequence`, `kind`
+*   **Bunching Events Key:** `agency_id`, `route_id`, `direction_id`, `vehicle_a`, `vehicle_b`, `start_time`
+*   **Schedule Deviations Key:** `agency_id`, `vehicle_id`, `trip_id`, `stop_sequence`, `kind`, `scheduled_at`
 
 If Kafka redelivers a previously processed window, MongoDB will attempt the upsert again, recognize the existing natural key, and overwrite the document in place with identical data. Duplicate metric documents will not be created.
 

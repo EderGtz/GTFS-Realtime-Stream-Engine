@@ -2,7 +2,7 @@
 
 **Status:** access to Metrobús granted and its live feed checked on 2026-12-22.
 The connector file, its credentials exchange and `feed:check` exist; the
-pipeline does not use them yet. Phase 1 was completed on 2026-12-25.
+pipeline does not use them yet. Phases 1 and 2 were completed on 2026-12-25.
 **Relation to other docs:** builds on [`multi-agency-vision.md`](multi-agency-vision.md)
 and replaces its implementation order. Section 7 lists what changed since it
 was written.
@@ -182,24 +182,24 @@ faster, and the answer to point 3 allows the map.
 results, and a second synthetic agency with the same IDs is ignored. Checked
 with five hours of real MBTA data (587,547 positions).
 
-### Phase 2: database keys (needs your approval, applied by hand)
+### Phase 2: database keys (done)
 
-| Store | Change |
+Every key starts with `agency_id`. The analytics engine migrates old data the
+first time it starts, so there is no manual step:
+
+| Store | Key |
 |---|---|
-| PostgreSQL `route_hourly_stats` | Add `agency_id` with default `mbta`, create the new unique index, deploy the writer, and swap the primary key last |
-| MongoDB deviations and bunching | Fill in `agency_id`, create new unique indexes under new names, deploy the writer, drop the old ones |
+| PostgreSQL `route_hourly_stats` | Agency, route and hour |
+| MongoDB bunching | Agency plus the previous key |
+| MongoDB deviations | Agency plus the previous key, plus `scheduled_at`. Before, the same vehicle on the same trip on another day overwrote the earlier record |
 | MongoDB `pipeline_status` | One document per agency |
-| Kafka | Same topic. Message key becomes `agency:vehicle` |
 
-Before touching anything: `pg_dump` of the table and a tested restore. Hourly
-history cannot be rebuilt, because Parquet files are kept for 30 days. The
-second agency must not write until the primary key is swapped.
+The Kafka message key is still the vehicle ID: two agencies with the same ID
+only share a partition, which mixes nothing.
 
-The deploy script has no migration step and its rollback does not restore data,
-so each step must work with both the previous and the next version of the code.
-
-While the keys are open, add the service date to the deviation key. Today the
-same vehicle on the same trip on another day overwrites the earlier record.
+**Going back:** the previous version cannot use the new keys. Before a rollback,
+restore a backup, or remove the repeated documents and create the old unique
+indexes again.
 
 ### Phase 3: feed check and headway
 

@@ -86,9 +86,9 @@ def main() -> None:
     logger.info("Checking for GTFS-static updates on startup...")
     download_and_extract_gtfs(url=feed.static_url)
 
-    writer = MetricsWriter(mongo_uri=config.mongo_uri)
+    writer = MetricsWriter(mongo_uri=config.mongo_uri, agency_id=feed.id)
     pg_writer = PgWriter(dsn=config.pg_dsn)
-    accumulator = HourlyAccumulator()
+    accumulator = HourlyAccumulator(agency_id=feed.id)
 
     # data-level alerts + the pipeline_status heartbeat behind
     # GET /v1/pipeline/status. The poller's dead-man's switch lives in the
@@ -179,6 +179,7 @@ def main() -> None:
         writer.write_pipeline_status(
             build_pipeline_status_document(
                 result,
+                agency_id=feed.id,
                 cumulative_matching=alerter.cumulative_matching,
                 active_alerts=alerter.active_alerts(),
                 now=now,

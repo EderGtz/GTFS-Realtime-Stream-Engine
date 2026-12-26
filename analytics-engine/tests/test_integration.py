@@ -169,7 +169,7 @@ class TestMongoDBPersistence:
         """All three indexes (bunching natural key, deviation natural key,
         deviation 2dsphere) must exist after MetricsWriter initialization."""
         db_name = "test_indexes"
-        writer = MetricsWriter(mongo_uri=mongo_uri, db_name=db_name)
+        writer = MetricsWriter(mongo_uri=mongo_uri, agency_id="mbta", db_name=db_name)
 
         bunching_indexes = {
             idx["name"] for idx in writer.bunching_collection.list_indexes()
@@ -178,8 +178,8 @@ class TestMongoDBPersistence:
             idx["name"] for idx in writer.deviation_collection.list_indexes()
         }
 
-        assert "bunching_natural_key" in bunching_indexes
-        assert "deviation_natural_key" in deviation_indexes
+        assert "bunching_agency_key" in bunching_indexes
+        assert "deviation_agency_key" in deviation_indexes
         assert "deviation_location_2dsphere" in deviation_indexes
 
         writer.close()
@@ -187,7 +187,7 @@ class TestMongoDBPersistence:
     def test_bunching_upsert_creates_and_updates(self, mongo_uri):
         """First write inserts, second write with same key updates in place."""
         db_name = "test_bunching_upsert"
-        writer = MetricsWriter(mongo_uri=mongo_uri, db_name=db_name)
+        writer = MetricsWriter(mongo_uri=mongo_uri, agency_id="mbta", db_name=db_name)
 
         event = BunchingEvent(
             route_id="UPSERT-R1",
@@ -252,7 +252,7 @@ class TestMongoDBPersistence:
         """Deviation with a GeoJSON location should be queryable via the
         2dsphere index."""
         db_name = "test_deviation_geojson"
-        writer = MetricsWriter(mongo_uri=mongo_uri, db_name=db_name)
+        writer = MetricsWriter(mongo_uri=mongo_uri, agency_id="mbta", db_name=db_name)
 
         dev = DeviationResult(
             vehicle_id="GEO-V1",
@@ -303,7 +303,7 @@ class TestMongoDBPersistence:
         """Deviation with location=None should persist without a location
         field in the document."""
         db_name = "test_deviation_no_loc"
-        writer = MetricsWriter(mongo_uri=mongo_uri, db_name=db_name)
+        writer = MetricsWriter(mongo_uri=mongo_uri, agency_id="mbta", db_name=db_name)
 
         dev = DeviationResult(
             vehicle_id="NOLOC-V1",
@@ -328,7 +328,7 @@ class TestMongoDBPersistence:
         """persist_window should return accurate written counts against
         a real MongoDB."""
         db_name = "test_persist_counts"
-        writer = MetricsWriter(mongo_uri=mongo_uri, db_name=db_name)
+        writer = MetricsWriter(mongo_uri=mongo_uri, agency_id="mbta", db_name=db_name)
 
         event = BunchingEvent(
             route_id="PW-R1",
@@ -531,7 +531,7 @@ class TestEndToEndPipeline:
         )
 
         # 3. Process through the analytics pipeline against the real feed
-        writer = MetricsWriter(mongo_uri=mongo_uri, db_name=db_name)
+        writer = MetricsWriter(mongo_uri=mongo_uri, agency_id="mbta", db_name=db_name)
 
         def on_window_result(result: WindowResult):
             return writer.persist_window(result)

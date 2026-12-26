@@ -107,6 +107,17 @@ const LOCATED_STOP_GEOJSON = {
 
 const seededDeviations = [
     {
+        agency_id: 'other-agency',
+        vehicle_id: 'int-v1',
+        trip_id: QUIRKY_TRIP,
+        stop_sequence: 5,
+        kind: 'arrival',
+        deviation_seconds: 9999,
+        scheduled_at: recentDate(90),
+        actual_at: recentDate(30),
+    },
+    {
+        agency_id: 'mbta',
         vehicle_id: 'int-v1',
         trip_id: QUIRKY_TRIP,
         stop_sequence: 5,
@@ -117,6 +128,7 @@ const seededDeviations = [
         location: LOCATED_STOP_GEOJSON,
     },
     {
+        agency_id: 'mbta',
         vehicle_id: 'int-v2',
         trip_id: ROUTE_28_TRIPS[0]!,
         stop_sequence: 1,
@@ -129,8 +141,22 @@ const seededDeviations = [
     },
 ];
 
+// Same ids in another agency: must never show up in any answer.
+const FOREIGN_AGENCY = { agency_id: 'other-agency', route_id: ROUTE_28.route_id };
+
 const seededBunching = [
     {
+        ...FOREIGN_AGENCY,
+        direction_id: 0,
+        vehicle_a: 'int-v1',
+        vehicle_b: 'int-v2',
+        start_time: recentDate(180),
+        end_time: recentDate(30),
+        observation_count: 99,
+        min_distance_meters: 1,
+    },
+    {
+        agency_id: 'mbta',
         route_id: ROUTE_28.route_id,
         direction_id: 0,
         vehicle_a: 'int-v1',
@@ -311,6 +337,14 @@ describeIfDocker('API Integration: /v1/routes/:id/performance', () => {
         // Route '28' gets 4 deviation documents; route '1' gets 1.
         await db.collection(DEVIATIONS).insertMany([
             {
+                ...FOREIGN_AGENCY,
+                vehicle_id: 'perf-v1', trip_id: ROUTE_28_TRIPS[0]!,
+                stop_sequence: 1, kind: 'arrival',
+                deviation_seconds: 9999,
+                scheduled_at: recentDate(90), actual_at: recentDate(30),
+            },
+            {
+                agency_id: 'mbta',
                 vehicle_id: 'perf-v1', trip_id: ROUTE_28_TRIPS[0]!,
                 stop_sequence: 1, kind: 'arrival',
                 deviation_seconds: 120,  // |120| <= 180 → on time
@@ -320,6 +354,7 @@ describeIfDocker('API Integration: /v1/routes/:id/performance', () => {
                 route_long_name: ROUTE_28.route_long_name,
             },
             {
+                agency_id: 'mbta',
                 vehicle_id: 'perf-v2', trip_id: ROUTE_28_TRIPS[1]!,
                 stop_sequence: 1, kind: 'arrival',
                 deviation_seconds: 300,  // |300| > 180 → NOT on time
@@ -328,6 +363,7 @@ describeIfDocker('API Integration: /v1/routes/:id/performance', () => {
                 route_long_name: ROUTE_28.route_long_name,
             },
             {
+                agency_id: 'mbta',
                 vehicle_id: 'perf-v3', trip_id: ROUTE_28_TRIPS[2]!,
                 stop_sequence: 1, kind: 'arrival',
                 deviation_seconds: -60,  // |−60| <= 180 → on time
@@ -336,6 +372,7 @@ describeIfDocker('API Integration: /v1/routes/:id/performance', () => {
                 route_long_name: ROUTE_28.route_long_name,
             },
             {
+                agency_id: 'mbta',
                 vehicle_id: 'perf-v4', trip_id: ROUTE_28_TRIPS[3]!,
                 stop_sequence: 1, kind: 'departure',
                 deviation_seconds: 450,  // |450| > 180 → NOT on time
@@ -345,6 +382,7 @@ describeIfDocker('API Integration: /v1/routes/:id/performance', () => {
             },
             // Different route — should NOT appear in route '28' aggregation
             {
+                agency_id: 'mbta',
                 vehicle_id: 'perf-other', trip_id: ROUTE_1_TRIP,
                 stop_sequence: 1, kind: 'arrival',
                 deviation_seconds: 999,
@@ -356,6 +394,7 @@ describeIfDocker('API Integration: /v1/routes/:id/performance', () => {
             // feed, so the analytics engine stores no route_long_name field on
             // its deviations at all.
             {
+                agency_id: 'mbta',
                 vehicle_id: 'perf-shuttle', trip_id: tripsOnRoute(wmata, 'SHUTTLE', 1)[0]!,
                 stop_sequence: 1, kind: 'arrival',
                 deviation_seconds: 60,
@@ -367,12 +406,20 @@ describeIfDocker('API Integration: /v1/routes/:id/performance', () => {
         // Seed bunching events for route '28'
         await db.collection(BUNCHING).insertMany([
             {
+                ...FOREIGN_AGENCY, direction_id: 0,
+                vehicle_a: 'perf-v1', vehicle_b: 'perf-v2',
+                start_time: recentDate(180), end_time: recentDate(30),
+                observation_count: 99, min_distance_meters: 1,
+            },
+            {
+                agency_id: 'mbta',
                 route_id: ROUTE_28.route_id, direction_id: 0,
                 vehicle_a: 'perf-v1', vehicle_b: 'perf-v2',
                 start_time: recentDate(180), end_time: recentDate(30),
                 observation_count: 10, min_distance_meters: 15.0,
             },
             {
+                agency_id: 'mbta',
                 route_id: ROUTE_28.route_id, direction_id: 1,
                 vehicle_a: 'perf-v3', vehicle_b: 'perf-v4',
                 start_time: recentDate(180), end_time: recentDate(30),
@@ -380,6 +427,7 @@ describeIfDocker('API Integration: /v1/routes/:id/performance', () => {
             },
             // Different route
             {
+                agency_id: 'mbta',
                 route_id: ROUTE_1.route_id, direction_id: 0,
                 vehicle_a: 'other-a', vehicle_b: 'other-b',
                 start_time: recentDate(180), end_time: recentDate(30),

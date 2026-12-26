@@ -50,7 +50,7 @@ export async function connectDbWithRetry(
  * The single pipeline_status document upserted per window by the analytics
  * engine (db/writer.py `build_pipeline_status_document`). Uses a fixed STRING
  * _id — not an ObjectId — which is why it gets its own interface: without it
- * the mongodb typings reject `{ _id: 'pipeline_status' }` as a filter.
+ * the mongodb typings reject `{ _id: 'mbta' }` as a filter.
  * Fields are optional because the writer omits sections when a window carries
  * no matching/pipeline snapshot.
  */

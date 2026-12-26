@@ -109,7 +109,7 @@ describe('GET /v1/routes/:id/history', () => {
         // Verify the query received 7 as the days value
         expect(queryMock).toHaveBeenCalledWith(
             expect.stringContaining('$2'),
-            ['28', '7'],
+            ['28', '7', 'mbta'],
         );
     });
 
@@ -173,7 +173,7 @@ describe('GET /v1/routes/:id/history', () => {
         expect(sql).toContain('route_hourly_stats');
         expect(sql).toContain('route_id');
         expect(sql).toContain('hour >=');
-        expect(params).toEqual(['Red', '3']);
+        expect(params).toEqual(['Red', '3', 'mbta']);
     });
 });
 

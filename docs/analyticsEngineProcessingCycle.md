@@ -137,8 +137,8 @@ The enriched location enables MongoDB's `2dsphere` geospatial index on `schedule
 
 `MetricsWriter.persist_window()` writes bunching events and schedule deviations in separate `bulk_write` calls with `ordered=False`:
 
-- **Bunching events** are upserted on `(route_id, direction_id, vehicle_a, vehicle_b, start_time)`. An "update" action overwrites `end_time`, `observation_count`, and `min_distance_meters` in place.
-- **Schedule deviations** are upserted on `(vehicle_id, trip_id, stop_sequence, kind)`.
+- **Bunching events** are upserted on `(agency_id, route_id, direction_id, vehicle_a, vehicle_b, start_time)`. An "update" action overwrites `end_time`, `observation_count`, and `min_distance_meters` in place.
+- **Schedule deviations** are upserted on `(agency_id, vehicle_id, trip_id, stop_sequence, kind, scheduled_at)`.
 
 Both use idempotent upserts so that at-least-once delivery (from the commit-gating guarantee) doesn't produce duplicates on retry.
 

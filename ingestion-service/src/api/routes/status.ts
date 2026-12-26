@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import type { ApiCollections } from '../../db/connection.js';
 import type { DelayEntry, BunchingEntry, LiveResponse } from '../types.js';
+import { AGENCY_ID } from '../agency.js';
 import { logger } from '../../utils/logger.js';
 
 /**
@@ -47,10 +48,10 @@ export function createStatusRouter(collections: ApiCollections): Router {
 
             const [deviationDocs, bunchingDocs] = await Promise.all([
                 collections.deviations
-                    .find({ actual_at: { $gte: cutoff } }, { projection: { _id: 0 } })
+                    .find({ agency_id: AGENCY_ID, actual_at: { $gte: cutoff } }, { projection: { _id: 0 } })
                     .toArray(),
                 collections.bunching
-                    .find({ end_time: { $gte: cutoff } }, { projection: { _id: 0 } })
+                    .find({ agency_id: AGENCY_ID, end_time: { $gte: cutoff } }, { projection: { _id: 0 } })
                     .toArray(),
             ]);
 

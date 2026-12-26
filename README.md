@@ -15,9 +15,8 @@
 >   archive (NDJSON.gz → verified zstd Parquet, with retention) that preserves
 >   94M+ pings verbatim.
 > - **Closed every operational item at shutdown** — route-ID lookup, search UX,
->   Parquet retention, swallowed prod logs. One design gap is deliberately
->   left deferred: the `route_hourly_stats` primary key has no `agency_id`,
->   which only matters for multi-agency use. See [`docs/incidents/`](docs/incidents/README.md)
+>   Parquet retention, swallowed prod logs. The last design
+>   gap, storage keys without an agency, was closed on 2026-12-25. See [`docs/incidents/`](docs/incidents/README.md)
 >   for the full history and [`docs/retrospective.md`](docs/retrospective.md)
 >   for the write-up.
 >

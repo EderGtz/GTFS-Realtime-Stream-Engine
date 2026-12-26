@@ -8,7 +8,6 @@ from pymongo.errors import PyMongoError
 
 from consumer import PipelineStats, WindowResult
 from db.writer import (
-    PIPELINE_STATUS_DOC_ID,
     MetricsWriter,
     _connect_with_retry,
     build_bunching_operations,
@@ -52,7 +51,7 @@ class TestPureOperationBuilders:
 
         # Test both "new" and "update" actions
         actions = [("new", event), ("update", event)]
-        ops = build_bunching_operations(actions)
+        ops = build_bunching_operations(actions, "mbta")
 
         assert len(ops) == 2
         for i, op in enumerate(ops):
@@ -61,6 +60,7 @@ class TestPureOperationBuilders:
 
             # 1. Check the natural key (the filter)
             expected_key = {
+                "agency_id": "mbta",
                 "route_id": "57",
                 "direction_id": 1,
                 "vehicle_a": "y3227",
@@ -87,7 +87,7 @@ class TestPureOperationBuilders:
             deviation_seconds=160.0,
         )
 
-        ops = build_deviation_operations([result])
+        ops = build_deviation_operations([result], "mbta")
         assert len(ops) == 1
 
         op = ops[0]
@@ -95,10 +95,12 @@ class TestPureOperationBuilders:
         assert op._upsert is True
 
         expected_key = {
+            "agency_id": "mbta",
             "vehicle_id": "1700",
             "trip_id": "NorthBase-77",
             "stop_sequence": 10,
             "kind": "arrival",
+            "scheduled_at": result.scheduled_at.to_pydatetime(),
         }
         assert op._filter == expected_key
         assert op._doc["$set"]["deviation_seconds"] == 160.0
@@ -116,12 +118,13 @@ class TestMetricsWriterIO:
         mock_client = MagicMock()
         mock_connect.return_value = mock_client
 
-        MetricsWriter(mongo_uri="mongodb://fake")
+        MetricsWriter(mongo_uri="mongodb://fake", agency_id="mbta")
 
         # Verify indexes were created on the correct collections with the correct keys
         bunching_col = mock_client["gtfs_realtime"]["bunching_events"]
         bunching_col.create_index.assert_any_call(
             [
+                ("agency_id", ASCENDING),
                 ("route_id", ASCENDING),
                 ("direction_id", ASCENDING),
                 ("vehicle_a", ASCENDING),
@@ -129,19 +132,21 @@ class TestMetricsWriterIO:
                 ("start_time", ASCENDING),
             ],
             unique=True,
-            name="bunching_natural_key",
+            name="bunching_agency_key",
         )
 
         deviation_col = mock_client["gtfs_realtime"]["schedule_deviations"]
         deviation_col.create_index.assert_any_call(
             [
+                ("agency_id", ASCENDING),
                 ("vehicle_id", ASCENDING),
                 ("trip_id", ASCENDING),
                 ("stop_sequence", ASCENDING),
                 ("kind", ASCENDING),
+                ("scheduled_at", ASCENDING),
             ],
             unique=True,
-            name="deviation_natural_key",
+            name="deviation_agency_key",
         )
 
     @patch("db.writer._connect_with_retry")
@@ -160,7 +165,7 @@ class TestMetricsWriterIO:
             "bunching_events"
         ].bulk_write.return_value = mock_bulk_result
 
-        writer = MetricsWriter(mongo_uri="mongodb://fake")
+        writer = MetricsWriter(mongo_uri="mongodb://fake", agency_id="mbta")
 
         # Execute
         total_processed = writer.write_bunching_actions([("fake_action", MagicMock())])
@@ -176,7 +181,7 @@ class TestMetricsWriterIO:
         """Verifies that empty lists return 0 immediately without hitting the DB."""
         mock_client = MagicMock()
         mock_connect.return_value = mock_client
-        writer = MetricsWriter(mongo_uri="mongodb://fake")
+        writer = MetricsWriter(mongo_uri="mongodb://fake", agency_id="mbta")
 
         assert writer.write_bunching_actions([]) == 0
         assert writer.write_deviation_results([]) == 0
@@ -198,7 +203,7 @@ class TestMetricsWriterIO:
             "schedule_deviations"
         ].bulk_write.side_effect = PyMongoError("DB Down")
 
-        writer = MetricsWriter(mongo_uri="mongodb://fake")
+        writer = MetricsWriter(mongo_uri="mongodb://fake", agency_id="mbta")
 
         # Should return 0 instead of crashing
         total = writer.write_deviation_results([MagicMock()])
@@ -272,7 +277,7 @@ class TestBunchingErrorHandling:
             "bunching_events"
         ].bulk_write.side_effect = PyMongoError("DB Down")
 
-        writer = MetricsWriter(mongo_uri="mongodb://fake")
+        writer = MetricsWriter(mongo_uri="mongodb://fake", agency_id="mbta")
 
         total = writer.write_bunching_actions([MagicMock()])
         assert total == 0
@@ -302,7 +307,7 @@ class TestPersistWindow:
             "schedule_deviations"
         ].bulk_write.return_value = mock_deviation_result
 
-        writer = MetricsWriter(mongo_uri="mongodb://fake")
+        writer = MetricsWriter(mongo_uri="mongodb://fake", agency_id="mbta")
 
         bunching_event = BunchingEvent(
             route_id="R1",
@@ -355,7 +360,7 @@ class TestPersistWindow:
         mock_bunching_col.bulk_write.return_value = MagicMock()
         mock_deviation_col.bulk_write.side_effect = PyMongoError("DB Down")
 
-        writer = MetricsWriter(mongo_uri="mongodb://fake")
+        writer = MetricsWriter(mongo_uri="mongodb://fake", agency_id="mbta")
 
         bunching_event = BunchingEvent(
             route_id="R1",
@@ -396,7 +401,7 @@ class TestPersistWindow:
         mock_client = MagicMock()
         mock_connect.return_value = mock_client
 
-        writer = MetricsWriter(mongo_uri="mongodb://fake")
+        writer = MetricsWriter(mongo_uri="mongodb://fake", agency_id="mbta")
 
         window_result = MagicMock()
         window_result.bunching_actions = []
@@ -430,7 +435,7 @@ class TestBuildOperationGlue:
             observation_count=13,
             min_distance_meters=15.5,
         )
-        ops = build_bunching_operations([("new", event)])
+        ops = build_bunching_operations([("new", event)], "mbta")
 
         mock_collection = MagicMock()
         mock_collection.bulk_write.return_value = MagicMock(
@@ -457,7 +462,7 @@ class TestBuildOperationGlue:
             actual_at=ets("2026-09-01 19:17:40"),
             deviation_seconds=160.0,
         )
-        ops = build_deviation_operations([result])
+        ops = build_deviation_operations([result], "mbta")
 
         mock_collection = MagicMock()
         mock_collection.bulk_write.return_value = MagicMock(
@@ -483,7 +488,7 @@ class TestBuildOperationGlue:
             observation_count=4,
             min_distance_meters=15.0,
         )
-        ops = build_bunching_operations([("new", event), ("update", event)])
+        ops = build_bunching_operations([("new", event), ("update", event)], "mbta")
 
         mock_collection = MagicMock()
         mock_collection.bulk_write.return_value = MagicMock(
@@ -510,7 +515,7 @@ class TestBuildDeviationWithLocation:
             deviation_seconds=300,
             location={"type": "Point", "coordinates": [-71.1425, 42.3954]},
         )
-        ops = build_deviation_operations([result])
+        ops = build_deviation_operations([result], "mbta")
         assert len(ops) == 1
 
         doc = ops[0]._doc["$set"]
@@ -527,7 +532,7 @@ class TestBuildDeviationWithLocation:
             deviation_seconds=300,
             location=None,
         )
-        ops = build_deviation_operations([result])
+        ops = build_deviation_operations([result], "mbta")
         assert len(ops) == 1
 
         doc = ops[0]._doc["$set"]
@@ -556,7 +561,7 @@ class TestBuildDeviationWithLocation:
             deviation_seconds=120,
             location=None,
         )
-        ops = build_deviation_operations([dev_with_loc, dev_without_loc])
+        ops = build_deviation_operations([dev_with_loc, dev_without_loc], "mbta")
         assert len(ops) == 2
 
         doc_with = ops[0]._doc["$set"]
@@ -573,7 +578,7 @@ class TestBuildDeviationWithLocation:
             mock_client = MagicMock()
             mock_connect.return_value = mock_client
 
-            MetricsWriter(mongo_uri="mongodb://fake")
+            MetricsWriter(mongo_uri="mongodb://fake", agency_id="mbta")
 
             deviation_col = mock_client["gtfs_realtime"]["schedule_deviations"]
             # Check that create_index was called with a 2dsphere index
@@ -599,7 +604,7 @@ class TestBuildDeviationWithRouteEnrichment:
             route_id="Red",
             route_long_name="Red Line",
         )
-        ops = build_deviation_operations([result])
+        ops = build_deviation_operations([result], "mbta")
         doc = ops[0]._doc["$set"]
         assert doc["route_id"] == "Red"
         assert doc["route_long_name"] == "Red Line"
@@ -614,7 +619,7 @@ class TestBuildDeviationWithRouteEnrichment:
             actual_at=ets("2026-08-18 10:05:00"),
             deviation_seconds=300,
         )
-        ops = build_deviation_operations([result])
+        ops = build_deviation_operations([result], "mbta")
         doc = ops[0]._doc["$set"]
         assert "route_id" not in doc
         assert "route_long_name" not in doc
@@ -642,7 +647,7 @@ class TestBuildDeviationWithRouteEnrichment:
             actual_at=ets("2026-08-18 10:02:00"),
             deviation_seconds=120,
         )
-        ops = build_deviation_operations([dev_with_route, dev_without_route])
+        ops = build_deviation_operations([dev_with_route, dev_without_route], "mbta")
         doc_with = ops[0]._doc["$set"]
         doc_without = ops[1]._doc["$set"]
 
@@ -678,12 +683,13 @@ class TestPipelineStatus:
 
         doc = build_pipeline_status_document(
             self._window_result(),
+            agency_id="mbta",
             cumulative_matching=cumulative,
             active_alerts=["matched-ping ratio 4% below 50% for 30 min"],
             now=self.NOW,
         )
 
-        assert doc["_id"] == PIPELINE_STATUS_DOC_ID
+        assert doc["_id"] == "mbta"
         assert doc["reported_at"] == self.NOW
         assert doc["window_total_records"] == 42
         assert doc["last_message_at"] == datetime(2026, 11, 5, 12, 0, tzinfo=UTC)
@@ -706,6 +712,7 @@ class TestPipelineStatus:
 
         doc = build_pipeline_status_document(
             result,
+            agency_id="mbta",
             cumulative_matching=MatchingStats(0, 0, 0, 0),
             active_alerts=[],
             now=self.NOW,
@@ -719,16 +726,14 @@ class TestPipelineStatus:
     def test_write_pipeline_status_upserts(self, mock_connect):
         mock_client = MagicMock()
         mock_connect.return_value = mock_client
-        writer = MetricsWriter(mongo_uri="mongodb://fake")
-        doc = {"_id": PIPELINE_STATUS_DOC_ID}
+        writer = MetricsWriter(mongo_uri="mongodb://fake", agency_id="mbta")
+        doc = {"_id": "mbta"}
 
         assert writer.write_pipeline_status(doc) is True
 
         mock_client["gtfs_realtime"][
             "pipeline_status"
-        ].replace_one.assert_called_once_with(
-            {"_id": PIPELINE_STATUS_DOC_ID}, doc, upsert=True
-        )
+        ].replace_one.assert_called_once_with({"_id": "mbta"}, doc, upsert=True)
 
     @patch("db.writer._connect_with_retry")
     def test_write_pipeline_status_returns_false_on_pymongo_error(self, mock_connect):
@@ -737,9 +742,9 @@ class TestPipelineStatus:
         mock_client["gtfs_realtime"][
             "pipeline_status"
         ].replace_one.side_effect = PyMongoError("mongo down")
-        writer = MetricsWriter(mongo_uri="mongodb://fake")
+        writer = MetricsWriter(mongo_uri="mongodb://fake", agency_id="mbta")
 
-        assert writer.write_pipeline_status({"_id": PIPELINE_STATUS_DOC_ID}) is False
+        assert writer.write_pipeline_status({"_id": "mbta"}) is False
 
     @patch("db.writer._connect_with_retry")
     def test_count_deviations_between_uses_half_open_range(self, mock_connect):
@@ -748,7 +753,7 @@ class TestPipelineStatus:
         mock_client["gtfs_realtime"][
             "schedule_deviations"
         ].count_documents.return_value = 12
-        writer = MetricsWriter(mongo_uri="mongodb://fake")
+        writer = MetricsWriter(mongo_uri="mongodb://fake", agency_id="mbta")
         start = datetime(2026, 11, 5, 10, 0, tzinfo=UTC)
         end = start + timedelta(hours=1)
 
@@ -757,5 +762,5 @@ class TestPipelineStatus:
         mock_client["gtfs_realtime"][
             "schedule_deviations"
         ].count_documents.assert_called_once_with(
-            {"actual_at": {"$gte": start, "$lt": end}}
+            {"agency_id": "mbta", "actual_at": {"$gte": start, "$lt": end}}
         )

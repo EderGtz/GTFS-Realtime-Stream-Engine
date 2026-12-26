@@ -14,6 +14,7 @@
 import type pg from 'pg';
 import type { ApiCollections } from '../db/connection.js';
 import { logger } from '../utils/logger.js';
+import { AGENCY_ID } from './agency.js';
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -52,13 +53,14 @@ export function createRouteResolver(sources: RouteResolverSources): RouteResolve
         }
 
         if (sources.collections) {
-            await addFrom(() => sources.collections!.deviations.distinct('route_id'));
-            await addFrom(() => sources.collections!.bunching.distinct('route_id'));
+            await addFrom(() => sources.collections!.deviations.distinct('route_id', { agency_id: AGENCY_ID }));
+            await addFrom(() => sources.collections!.bunching.distinct('route_id', { agency_id: AGENCY_ID }));
         }
         if (sources.pgPool) {
             await addFrom(async () => {
                 const result = await sources.pgPool!.query(
-                    'SELECT DISTINCT route_id FROM route_hourly_stats',
+                    'SELECT DISTINCT route_id FROM route_hourly_stats WHERE agency_id = $1',
+                    [AGENCY_ID],
                 );
                 return result.rows.map((row) => row.route_id);
             });

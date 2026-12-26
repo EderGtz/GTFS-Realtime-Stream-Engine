@@ -7,6 +7,7 @@ import {
     UNKNOWN_ROUTE_HINT,
     type RouteResolver,
 } from '../routeCatalog.js';
+import { AGENCY_ID } from '../agency.js';
 import { logger } from '../../utils/logger.js';
 
 /**
@@ -88,6 +89,7 @@ export function createRoutePerformanceRouter(
                 collections.deviations.aggregate([
                     {
                         $match: {
+                            agency_id: AGENCY_ID,
                             route_id: canonicalId,
                             actual_at: { $gte: cutoff },
                         },
@@ -120,6 +122,7 @@ export function createRoutePerformanceRouter(
                 collections.bunching.aggregate([
                     {
                         $match: {
+                            agency_id: AGENCY_ID,
                             route_id: canonicalId,
                             end_time: { $gte: cutoff },
                         },

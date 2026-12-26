@@ -3,7 +3,7 @@ Schema definition and data types for the route_hourly_stats table.
 
 The table stores pre-aggregated hourly statistics per route, written by
 the HourlyAccumulator and queried by the API's GET /v1/routes/:id/history
-endpoint. One row per (route_id, hour), upserted on conflict so the
+endpoint. One row per (agency_id, route_id, hour), upserted on conflict so the
 same hour can be re-written if the analytics engine restarts mid-hour.
 """
 
@@ -16,6 +16,7 @@ from datetime import datetime
 # Uses TIMESTAMPTZ so the hour boundary is timezone-aware.
 ROUTE_HOURLY_STATS_DDL = """
 CREATE TABLE IF NOT EXISTS route_hourly_stats (
+    agency_id      TEXT NOT NULL,
     route_id       TEXT NOT NULL,
     hour           TIMESTAMPTZ NOT NULL,
     avg_deviation  DOUBLE PRECISION,
@@ -23,8 +24,27 @@ CREATE TABLE IF NOT EXISTS route_hourly_stats (
     vehicle_count  INTEGER,
     on_time_pct    DOUBLE PRECISION,
     bunching_events INTEGER,
-    PRIMARY KEY (route_id, hour)
+    PRIMARY KEY (agency_id, route_id, hour)
 );
+"""
+
+# Tables created before the key had an agency hold only MBTA rows. One DO block
+# is one transaction: it changes everything or nothing.
+ADD_AGENCY_DDL = """
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = 'route_hourly_stats' AND column_name = 'agency_id'
+    ) THEN
+        ALTER TABLE route_hourly_stats
+            ADD COLUMN agency_id TEXT NOT NULL DEFAULT 'mbta',
+            DROP CONSTRAINT route_hourly_stats_pkey,
+            ADD PRIMARY KEY (agency_id, route_id, hour);
+        ALTER TABLE route_hourly_stats ALTER COLUMN agency_id DROP DEFAULT;
+    END IF;
+END $$;
 """
 
 
@@ -32,6 +52,7 @@ CREATE TABLE IF NOT EXISTS route_hourly_stats (
 class HourlyStats:
     """One row in route_hourly_stats. Produced by HourlyAccumulator.flush()."""
 
+    agency_id: str
     route_id: str
     hour: datetime  # truncated to hour boundary, timezone-aware
     avg_deviation: float  # mean |deviation_seconds| for the hour

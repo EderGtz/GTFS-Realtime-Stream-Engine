@@ -7,6 +7,7 @@ import {
     UNKNOWN_ROUTE_HINT,
     type RouteResolver,
 } from '../routeCatalog.js';
+import { AGENCY_ID } from '../agency.js';
 import { logger } from '../../utils/logger.js';
 
 const DEFAULT_DAYS = 7;
@@ -59,10 +60,11 @@ export function createRouteHistoryRouter(
                 `SELECT hour, avg_deviation, p95_deviation,
                         vehicle_count, on_time_pct, bunching_events
                  FROM route_hourly_stats
-                 WHERE route_id = $1
+                 WHERE agency_id = $3
+                   AND route_id = $1
                    AND hour >= NOW() - ($2 || ' days')::interval
                  ORDER BY hour ASC`,
-                [canonicalId, days.toString()],
+                [canonicalId, days.toString(), AGENCY_ID],
             );
 
             const dataPoints: HourlyDataPoint[] = result.rows.map((row) => ({

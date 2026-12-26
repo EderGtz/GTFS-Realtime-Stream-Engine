@@ -79,18 +79,18 @@ class TestComputeP95:
 
 class TestHourlyAccumulator:
     def test_first_maybe_flush_returns_none(self):
-        acc = HourlyAccumulator()
+        acc = HourlyAccumulator("mbta")
         assert acc.maybe_flush(_utc(2026, 10, 5, 10, 30)) is None
 
     def test_same_hour_does_not_flush(self):
-        acc = HourlyAccumulator()
+        acc = HourlyAccumulator("mbta")
         acc.accumulate(FakeWindowResult(deviations=[FakeDeviation("V1", 120)]))
         assert acc.maybe_flush(_utc(2026, 10, 5, 10, 15)) is None
         acc.accumulate(FakeWindowResult(deviations=[FakeDeviation("V2", 60)]))
         assert acc.maybe_flush(_utc(2026, 10, 5, 10, 45)) is None
 
     def test_hour_boundary_flushes_accumulated_data(self):
-        acc = HourlyAccumulator()
+        acc = HourlyAccumulator("mbta")
         acc.accumulate(FakeWindowResult(deviations=[FakeDeviation("V1", 120, "28")]))
         acc.maybe_flush(_utc(2026, 10, 5, 10, 15))
 
@@ -101,7 +101,7 @@ class TestHourlyAccumulator:
         assert flushed[0].vehicle_count == 1
 
     def test_groups_deviation_by_route(self):
-        acc = HourlyAccumulator()
+        acc = HourlyAccumulator("mbta")
         acc.accumulate(
             FakeWindowResult(
                 deviations=[
@@ -120,7 +120,7 @@ class TestHourlyAccumulator:
         assert routes["Red"].vehicle_count == 1
 
     def test_vehicle_count_is_deduplicated(self):
-        acc = HourlyAccumulator()
+        acc = HourlyAccumulator("mbta")
         acc.accumulate(
             FakeWindowResult(
                 deviations=[
@@ -137,7 +137,7 @@ class TestHourlyAccumulator:
         assert flushed[0].avg_deviation == pytest.approx(123.3, abs=0.1)
 
     def test_bunching_counts_new_only(self):
-        acc = HourlyAccumulator()
+        acc = HourlyAccumulator("mbta")
         acc.accumulate(
             FakeWindowResult(
                 bunching_actions=[
@@ -153,7 +153,7 @@ class TestHourlyAccumulator:
         assert flushed[0].bunching_events == 2
 
     def test_on_time_pct_calculation(self):
-        acc = HourlyAccumulator()
+        acc = HourlyAccumulator("mbta")
         acc.accumulate(
             FakeWindowResult(
                 deviations=[
@@ -170,7 +170,7 @@ class TestHourlyAccumulator:
         assert flushed[0].on_time_pct == pytest.approx(50.0, abs=0.1)
 
     def test_flush_remaining_returns_partial_hour(self):
-        acc = HourlyAccumulator()
+        acc = HourlyAccumulator("mbta")
         acc.accumulate(FakeWindowResult(deviations=[FakeDeviation("V1", 120, "28")]))
         acc.maybe_flush(_utc(2026, 10, 5, 10, 15))
 
@@ -180,11 +180,11 @@ class TestHourlyAccumulator:
         assert remaining[0].route_id == "28"
 
     def test_flush_remaining_with_no_data_returns_none(self):
-        acc = HourlyAccumulator()
+        acc = HourlyAccumulator("mbta")
         assert acc.flush_remaining() is None
 
     def test_flush_resets_accumulator(self):
-        acc = HourlyAccumulator()
+        acc = HourlyAccumulator("mbta")
         acc.accumulate(FakeWindowResult(deviations=[FakeDeviation("V1", 120, "28")]))
         acc.maybe_flush(_utc(2026, 10, 5, 10, 15))
 
@@ -223,6 +223,7 @@ class TestPgWriter:
         writer, mock_conn = _make_writer()
         stats = [
             HourlyStats(
+                agency_id="mbta",
                 route_id="28",
                 hour=_utc(2026, 10, 5, 10),
                 avg_deviation=100.0,
@@ -250,6 +251,7 @@ class TestPgWriter:
         writer, mock_conn = _make_writer()
         stats = [
             HourlyStats(
+                agency_id="mbta",
                 route_id="28",
                 hour=_utc(2026, 10, 5, 10),
                 avg_deviation=100.0,
@@ -274,6 +276,7 @@ class TestPgWriter:
         )
         stats = [
             HourlyStats(
+                agency_id="mbta",
                 route_id="28",
                 hour=_utc(2026, 10, 5, 10),
                 avg_deviation=100.0,
