@@ -15,6 +15,7 @@ bundle is now only swapped in once it is fully extracted and contains every
 file the loader requires; anything less keeps the current bundle untouched.
 """
 
+import csv
 import shutil
 import tempfile
 import zipfile
@@ -22,6 +23,7 @@ from pathlib import Path
 
 import requests
 
+from gtfs_static.loader import REQUIRED_COLUMNS
 from utils.logger import get_logger
 
 logger = get_logger("analytics-engine.gtfs_refresh")
@@ -99,6 +101,13 @@ def download_and_extract_gtfs(
                     missing,
                 )
                 return False
+            incomplete = _files_without_columns(contents)
+            if incomplete:
+                logger.error(
+                    "Downloaded GTFS bundle lacks columns (%s); keeping current bundle.",
+                    "; ".join(incomplete),
+                )
+                return False
 
             if remote_etag:
                 (contents / ".etag").write_text(remote_etag)
@@ -119,6 +128,19 @@ def download_and_extract_gtfs(
     except Exception:
         logger.exception("Unexpected error during GTFS refresh")
         return False
+
+
+def _files_without_columns(directory: Path) -> list[str]:
+    """What the loader would reject. Swapping such a bundle in would leave the
+    next start without a usable one until the provider publishes again."""
+    problems = []
+    for filename, required in REQUIRED_COLUMNS.items():
+        with open(directory / filename, encoding="utf-8-sig", newline="") as f:
+            header = {name.strip() for name in next(csv.reader(f), [])}
+        missing = sorted(required - header)
+        if missing:
+            problems.append(f"{filename}: {', '.join(missing)}")
+    return problems
 
 
 def _fetch_validators(url: str) -> tuple[str | None, str | None]:

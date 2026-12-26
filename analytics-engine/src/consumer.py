@@ -77,11 +77,11 @@ import random
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pandas as pd
-from confluent_kafka import Consumer, KafkaException
+from confluent_kafka import Consumer, KafkaError, KafkaException
 
 from connector import Connector
 from db.writer import PersistWindowResult
@@ -127,6 +127,17 @@ RELOAD_RETRY_SECONDS = 10 * 60
 # to single vehicles on misaligned schedules.
 MAX_DEVIATION_SECONDS = 30 * 60  # 30 minutes
 
+# Close a window early when it holds this many pings, several times a normal one.
+# After an outage, hours of backlog would otherwise land in a single window and
+# run out of memory, again after every restart.
+MAX_WINDOW_PINGS = 20_000
+
+# A clock this far ahead is wrong. The newest ping is the clock of the window, so
+# one of them would make every other vehicle look old.
+MAX_FUTURE_SECONDS = 5 * 60
+
+HEARTBEAT_SECONDS = 30
+
 # Upper bound on computed-but-not-yet-persisted windows kept in memory while
 # MongoDB is unavailable (see AnalyticsConsumer._pending_results). 360 windows
 # of 60 s = 6 hours of outage. Past that the oldest window is dropped with an
@@ -146,9 +157,11 @@ class PingWindowBuffer:
         self.timezone = timezone
         self.overlap_seconds = overlap_seconds
         self._rows: list[dict] = []
+        self.new_pings = 0
 
     def add(self, ping: dict) -> None:
         self._rows.append(ping)
+        self.new_pings += 1
 
     def flush(self) -> pd.DataFrame:
         """
@@ -156,8 +169,10 @@ class PingWindowBuffer:
         since the last flush), and reset internal state to carry forward only the
         last `overlap_seconds` of it for the next window.
         """
-        if not self._rows:
+        if self.new_pings == 0:
+            # Only the overlap is left: it was already processed.
             return pd.DataFrame()
+        self.new_pings = 0
 
         df = pd.DataFrame(self._rows)
         # The ingestion service publishes `timestamp` in UTC.  The metrics
@@ -280,8 +295,12 @@ class _DeviationResultTracker:
         fresh = []
         for result in results:
             key = self._key(result)
-            if key not in self._seen:
+            last_seen = self._seen.get(key)
+            if last_seen is None:
                 fresh.append(result)
+            # A vehicle that stays at the stop keeps its entry alive. Otherwise
+            # its arrival would count again, later, once the entry expires.
+            if last_seen is None or result.actual_at > last_seen:
                 self._seen[key] = result.actual_at
 
         cutoff = reference_time - pd.Timedelta(seconds=self.retention_seconds)
@@ -292,6 +311,20 @@ class _DeviationResultTracker:
         }
 
         return fresh
+
+
+def _has_usable_time(ping: dict) -> bool:
+    """One bad time would break the whole window it falls in."""
+    try:
+        moment = datetime.fromisoformat(ping["timestamp"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    # The first centuries exist for datetime, but not for pandas.
+    if moment.year < 2000:
+        return False
+    return moment.timestamp() <= time.time() + MAX_FUTURE_SECONDS
 
 
 def _window_last_message_at(pings: pd.DataFrame) -> datetime | None:
@@ -363,10 +396,13 @@ class AnalyticsConsumer:
         retry_base_seconds: float = 1.0,
         retry_max_seconds: float = 60.0,
         retry_jitter_seconds: float = 1.0,
+        on_alive: Callable[[], None] | None = None,
     ):
         self.consumer = Consumer(kafka_config)
         self.topic = topic
         self.feed = feed
+        self._on_alive = on_alive
+        self._next_alive_at = 0.0
         self._ignored_agencies: set[str] = set()
         self.window_seconds = window_seconds
         self.on_window_result = on_window_result or self._default_sink
@@ -422,7 +458,8 @@ class AnalyticsConsumer:
     def _enter_backoff(self) -> None:
         delay = min(
             self._retry_max_seconds,
-            self._retry_base_seconds * (2**self._consecutive_failures),
+            # Bounded: a float overflows after a thousand failures.
+            self._retry_base_seconds * (2 ** min(self._consecutive_failures, 30)),
         )
         delay += random.uniform(0, self._retry_jitter_seconds)
         self._backoff_until = time.time() + delay
@@ -750,12 +787,36 @@ class AnalyticsConsumer:
 
         agency_id = ping.get("agency_id")
         if agency_id == self.feed.id:
-            self.buffer.add(ping)
+            if _has_usable_time(ping):
+                self.buffer.add(ping)
+            else:
+                logger.warning("Skipping a ping without a usable time.")
             return
         label = str(agency_id)
         if label not in self._ignored_agencies:
             self._ignored_agencies.add(label)
             logger.info("Ignoring pings of agency '%s'.", label)
+
+    def _commit(self) -> None:
+        try:
+            self.consumer.commit(asynchronous=False)
+        except KafkaException as err:
+            # Nothing new was read since the last commit. That is a quiet feed,
+            # not a problem, and must not end the process.
+            if err.args[0].code() != KafkaError._NO_OFFSET:
+                raise
+
+    def _report_alive(self) -> None:
+        if self._on_alive is None or time.monotonic() < self._next_alive_at:
+            return
+        self._next_alive_at = time.monotonic() + HEARTBEAT_SECONDS
+        self._on_alive()
+
+    def _is_window_over(self, last_flush: float) -> bool:
+        return (
+            time.time() - last_flush >= self.window_seconds
+            or self.buffer.new_pings >= MAX_WINDOW_PINGS
+        )
 
     def run(self) -> None:
         self.consumer.subscribe([self.topic])
@@ -771,6 +832,7 @@ class AnalyticsConsumer:
         try:
             while True:
                 msg = self.consumer.poll(timeout=1.0)
+                self._report_alive()
 
                 if msg is not None:
                     if msg.error():
@@ -786,7 +848,7 @@ class AnalyticsConsumer:
 
                 self._maybe_refresh_gtfs_static()
 
-                if time.time() - last_window_flush >= self.window_seconds:
+                if self._is_window_over(last_window_flush):
                     window_pings = self.buffer.flush()
                     result = self._compute_window(window_pings)
                     del window_pings
@@ -810,7 +872,7 @@ class AnalyticsConsumer:
 
                     if result is None:
                         if had_pending:
-                            self.consumer.commit(asynchronous=False)
+                            self._commit()
                             self._reset_backoff()
                         continue
 
@@ -820,7 +882,7 @@ class AnalyticsConsumer:
                         if persist_result.get("success"):
                             # Nothing pending and this window is durable:
                             # everything up to the current position is safe.
-                            self.consumer.commit(asynchronous=False)
+                            self._commit()
                             self._reset_backoff()
                         else:
                             self._queue_pending(replace(result, is_retry=True))

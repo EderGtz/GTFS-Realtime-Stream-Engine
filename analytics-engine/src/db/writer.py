@@ -32,7 +32,7 @@ Every key starts with agency_id: route and vehicle ids repeat across agencies.
 - Schedule deviations: natural key (agency_id, vehicle_id, trip_id, stop_sequence,
   kind, scheduled_at). scheduled_at separates the same trip on different days.
   First-arrival/last-departure collapsing is idempotent by construction, so this
-  isn't an "update" case the way bunching is; the upsert here is a second,
+  isn't an "update" case the way bunching is: the first arrival stays. The upsert is a second,
   PERSISTENT layer of duplicate protection, since _DeviationResultTracker's dedup
   is in-memory only and resets on every consumer restart (same defense-in-depth
   pattern as the ingestion side: Kafka's idempotent producer + Mongo's own unique
@@ -52,7 +52,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import asdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, TypedDict
 
 from pymongo import ASCENDING, DESCENDING, MongoClient, UpdateOne
@@ -190,7 +190,9 @@ def build_deviation_operations(
         if result.route_long_name is not None:
             document["route_long_name"] = result.route_long_name
 
-        operations.append(UpdateOne(key, {"$set": document}, upsert=True))
+        # The first arrival stays. A vehicle still at the stop after a restart
+        # would look like a new arrival, minutes late.
+        operations.append(UpdateOne(key, {"$setOnInsert": document}, upsert=True))
 
     return operations
 
@@ -463,6 +465,25 @@ class MetricsWriter:
                 "actual_at": {"$gte": start, "$lt": end},
             }
         )
+
+    def hour_documents(self, start: datetime) -> tuple[list[dict], list[str]]:
+        """Everything stored for the hour that begins at `start`: the
+        deviations, and the route of each bunching event that began in it."""
+        hour = {"$gte": start, "$lt": start + timedelta(hours=1)}
+        deviations = self.deviation_collection.find(
+            {"agency_id": self.agency_id, "actual_at": hour},
+            {"_id": 0, "route_id": 1, "vehicle_id": 1, "deviation_seconds": 1},
+        )
+        # end_time is indexed and start_time is not; an event ends after it starts.
+        bunching = self.bunching_collection.find(
+            {
+                "agency_id": self.agency_id,
+                "end_time": {"$gte": start},
+                "start_time": hour,
+            },
+            {"_id": 0, "route_id": 1},
+        )
+        return list(deviations), [event["route_id"] for event in bunching]
 
     def close(self) -> None:
         self.client.close()

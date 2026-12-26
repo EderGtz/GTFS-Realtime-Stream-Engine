@@ -16,6 +16,7 @@ class AppConfig:
     kafka_topic: str
     kafka_group_id: str
     mongo_uri: str
+    mongo_database: str
     mongo_retry_base_seconds: float
     mongo_retry_max_seconds: float
     mongo_retry_jitter_seconds: float
@@ -32,6 +33,7 @@ class AppConfig:
                 kafka_topic=os.getenv("KAFKA_TOPIC", "raw.vehicle-positions"),
                 kafka_group_id=os.getenv("KAFKA_GROUP_ID", "analytics-engine"),
                 mongo_uri=os.environ["MONGO_URI"],
+                mongo_database=os.getenv("MONGO_DATABASE") or "gtfs_realtime",
                 mongo_retry_base_seconds=float(
                     os.getenv("MONGO_RETRY_BASE_SECONDS", "1")
                 ),

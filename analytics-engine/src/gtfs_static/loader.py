@@ -49,7 +49,7 @@ MAX_UNFILTERED_STOP_TIMES = 1_500_000
 # analytics-engine/src/gtfs_static/loader.py. parents[2] == analytics-engine/
 _DEFAULT_GTFS_DIR = Path(__file__).resolve().parents[2] / "data" / "MBTA_GTFS"
 
-_REQUIRED_COLUMNS = {
+REQUIRED_COLUMNS = {
     "trips.txt": {"trip_id"},
     "stop_times.txt": {
         "trip_id",
@@ -248,9 +248,10 @@ class GtfsStaticData:
                 ValueError,
                 pd.errors.EmptyDataError,
                 pd.errors.ParserError,
-            ):
+            ) as err:
                 # The exception is not raised here. The system continues to use
                 # the old, valid snapshot (self.direction_lookup, etc.)
+                logger.error("GTFS reload failed, keeping the old one: %s", err)
                 return False
         return False
 
@@ -385,7 +386,7 @@ class GtfsStaticData:
             )
 
     def _validate_columns(self, filename: str, df: pd.DataFrame) -> None:
-        required = _REQUIRED_COLUMNS[filename]
+        required = REQUIRED_COLUMNS[filename]
         missing = required - set(df.columns)
 
         if missing:

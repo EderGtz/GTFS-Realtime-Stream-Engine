@@ -2,9 +2,9 @@
 Schema definition and data types for the route_hourly_stats table.
 
 The table stores pre-aggregated hourly statistics per route, written by
-the HourlyAccumulator and queried by the API's GET /v1/routes/:id/history
+db/hourly_history.py and queried by the API's GET /v1/routes/:id/history
 endpoint. One row per (agency_id, route_id, hour), upserted on conflict so the
-same hour can be re-written if the analytics engine restarts mid-hour.
+same hour can be written again with the same result.
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ END $$;
 
 @dataclass(frozen=True)
 class HourlyStats:
-    """One row in route_hourly_stats. Produced by HourlyAccumulator.flush()."""
+    """One row in route_hourly_stats. Produced by summarize_hour()."""
 
     agency_id: str
     route_id: str

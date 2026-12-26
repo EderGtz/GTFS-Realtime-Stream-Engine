@@ -3,6 +3,7 @@ The agency in the storage keys, against real databases: ids repeated in another
 agency stay apart, and data written before the change is migrated once.
 """
 
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pandas as pd
@@ -163,3 +164,39 @@ def test_old_postgres_rows_are_migrated_once_and_agencies_stay_apart(pg_dsn):
             "SELECT agency_id, avg_deviation FROM route_hourly_stats ORDER BY 1"
         )
         assert cur.fetchall() == [("mbta", 5.0), ("other", 9.0)]
+
+
+def test_an_hour_is_read_back_from_mongodb(mongo_uri):
+    writer = MetricsWriter(mongo_uri, agency_id="mbta", db_name="hours")
+    other = MetricsWriter(mongo_uri, agency_id="other", db_name="hours")
+    next_hour = NOON + pd.Timedelta(hours=1)
+    writer.write_deviation_results([deviation(), deviation(next_hour)])
+    writer.write_bunching_actions([("new", pair())])
+    other.write_deviation_results([deviation()])
+
+    deviations, bunched_routes = writer.hour_documents(NOON.to_pydatetime())
+
+    assert [d["deviation_seconds"] for d in deviations] == [60.0]
+    assert bunched_routes == ["1"]
+    writer.close()
+    other.close()
+
+
+def test_the_first_arrival_stays(mongo_uri):
+    """After a restart, a vehicle still at the stop looks like a new arrival."""
+    writer = MetricsWriter(mongo_uri, agency_id="mbta", db_name="first_arrival")
+    late = replace(deviation(), actual_at=NOON + 20 * MINUTE, deviation_seconds=1200.0)
+
+    writer.write_deviation_results([deviation()])
+    writer.write_deviation_results([late])
+
+    assert [d["deviation_seconds"] for d in writer.deviation_collection.find()] == [60]
+    writer.close()
+
+
+def test_the_latest_saved_hour_is_per_agency(pg_dsn):
+    writer = PgWriter(pg_dsn)
+    writer.upsert_hourly_stats([hour_stats("latest", 1.0)])
+    assert writer.latest_hour("latest") == datetime(2026, 12, 25, 12, tzinfo=UTC)
+    assert writer.latest_hour("nobody") is None
+    writer.close()

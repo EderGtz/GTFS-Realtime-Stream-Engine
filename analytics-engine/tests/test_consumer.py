@@ -6,10 +6,12 @@ from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
+from confluent_kafka import KafkaError, KafkaException
 from feeds import MBTA_FEED
 
 from consumer import (
     MAX_PENDING_WINDOWS,
+    MAX_WINDOW_PINGS,
     RELOAD_RETRY_SECONDS,
     AnalyticsConsumer,
     PingWindowBuffer,
@@ -1570,7 +1572,7 @@ class TestAgencyIsolation:
 
         sink = self._run(MockKafka, [foreign, own, foreign])
 
-        assert [call.args[0].total_records for call in sink.call_args_list] == [1, 1]
+        assert [call.args[0].total_records for call in sink.call_args_list] == [1]
 
     @patch("consumer.GtfsStaticData")
     @patch("consumer.Consumer")
@@ -1661,3 +1663,122 @@ class TestReloadRetry:
         clock["now"] += RELOAD_RETRY_SECONDS
         consumer._maybe_refresh_gtfs_static()
         assert static.load.call_count == 2
+
+
+class TestQuietFeed:
+    def test_the_overlap_alone_is_not_a_window(self):
+        buffer = PingWindowBuffer("America/New_York", overlap_seconds=30)
+        buffer.add({"vehicle_id": "v1", "timestamp": "2026-08-18T14:00:00Z"})
+
+        assert len(buffer.flush()) == 1
+        assert buffer.flush().empty
+
+        # The overlap is still there for the next real ping.
+        buffer.add({"vehicle_id": "v1", "timestamp": "2026-08-18T14:00:15Z"})
+        assert len(buffer.flush()) == 2
+
+    @patch("consumer.GtfsStaticData")
+    @patch("consumer.Consumer")
+    def test_having_nothing_to_commit_is_not_an_error(self, MockKafka, MockGtfs):
+        consumer = AnalyticsConsumer(
+            feed=MBTA_FEED, kafka_config={"group.id": "test"}, topic="test"
+        )
+        commit = MockKafka.return_value.commit
+        commit.side_effect = KafkaException(KafkaError(KafkaError._NO_OFFSET))
+        consumer._commit()
+
+        commit.side_effect = KafkaException(KafkaError(KafkaError._TRANSPORT))
+        with pytest.raises(KafkaException):
+            consumer._commit()
+
+
+class TestBadClocks:
+    @patch("consumer.GtfsStaticData")
+    @patch("consumer.Consumer")
+    def test_a_ping_without_a_usable_time_is_left_out(self, MockKafka, MockGtfs):
+        consumer = AnalyticsConsumer(
+            feed=MBTA_FEED, kafka_config={"group.id": "test"}, topic="test"
+        )
+        an_hour_ahead = datetime.fromtimestamp(time.time() + 3600, tz=UTC).isoformat()
+        for timestamp in (
+            None,
+            "",
+            "soon",
+            5,
+            "+057954-06-30T00:00:00Z",
+            "0001-01-01T00:00:00Z",
+            an_hour_ahead,
+        ):
+            consumer._buffer_message(
+                json.dumps({"agency_id": "mbta", "timestamp": timestamp}).encode()
+            )
+        assert consumer.buffer.new_pings == 0
+
+        consumer._buffer_message(
+            json.dumps(
+                {"agency_id": "mbta", "timestamp": "2026-08-18T14:00:00Z"}
+            ).encode()
+        )
+        assert consumer.buffer.new_pings == 1
+
+
+class TestLongStop:
+    def test_a_vehicle_waiting_past_the_retention_arrives_only_once(self):
+        tracker = _DeviationResultTracker(retention_seconds=600)
+        start = ets("2026-08-18 10:00:00")
+        emitted = []
+        for minute in range(30):
+            seen_at = start + pd.Timedelta(minutes=minute)
+            result = DeviationResult(
+                "v1", "t1", 1, "arrival", start, seen_at, minute * 60.0
+            )
+            emitted += tracker.filter_new([result], seen_at)
+
+        assert [result.deviation_seconds for result in emitted] == [0.0]
+
+
+class TestWindowLimits:
+    @patch("consumer.GtfsStaticData")
+    @patch("consumer.Consumer")
+    def test_a_backlog_is_split_into_several_windows(self, MockKafka, MockGtfs):
+        consumer = AnalyticsConsumer(
+            feed=MBTA_FEED,
+            kafka_config={"group.id": "test"},
+            topic="test",
+            window_seconds=3600,
+        )
+        consumer.buffer.new_pings = MAX_WINDOW_PINGS - 1
+        assert not consumer._is_window_over(time.time())
+        consumer.buffer.new_pings = MAX_WINDOW_PINGS
+        assert consumer._is_window_over(time.time())
+
+    @patch("consumer.GtfsStaticData")
+    @patch("consumer.Consumer")
+    def test_the_backoff_survives_a_very_long_outage(self, MockKafka, MockGtfs):
+        consumer = AnalyticsConsumer(
+            feed=MBTA_FEED, kafka_config={"group.id": "test"}, topic="test"
+        )
+        consumer._consecutive_failures = 5000
+        consumer._enter_backoff()
+        assert consumer._in_backoff()
+
+
+class TestHeartbeat:
+    @patch("consumer.GtfsStaticData")
+    @patch("consumer.Consumer")
+    def test_beats_from_the_loop_and_not_before(self, MockKafka, MockGtfs):
+        """The deployment takes the heartbeat as proof that the engine works."""
+        MockKafka.return_value.poll.side_effect = [None, None, KeyboardInterrupt]
+        beat = MagicMock()
+        consumer = AnalyticsConsumer(
+            feed=MBTA_FEED,
+            kafka_config={"group.id": "test"},
+            topic="test",
+            on_alive=beat,
+        )
+        beat.assert_not_called()
+
+        with pytest.raises(KeyboardInterrupt):
+            consumer.run()
+
+        beat.assert_called_once()

@@ -103,8 +103,8 @@ class TestPureOperationBuilders:
             "scheduled_at": result.scheduled_at.to_pydatetime(),
         }
         assert op._filter == expected_key
-        assert op._doc["$set"]["deviation_seconds"] == 160.0
-        assert op._doc["$set"]["actual_at"] == result.actual_at.to_pydatetime()
+        assert op._doc["$setOnInsert"]["deviation_seconds"] == 160.0
+        assert op._doc["$setOnInsert"]["actual_at"] == result.actual_at.to_pydatetime()
 
 
 class TestMetricsWriterIO:
@@ -518,7 +518,7 @@ class TestBuildDeviationWithLocation:
         ops = build_deviation_operations([result], "mbta")
         assert len(ops) == 1
 
-        doc = ops[0]._doc["$set"]
+        doc = ops[0]._doc["$setOnInsert"]
         assert doc["location"] == {"type": "Point", "coordinates": [-71.1425, 42.3954]}
 
     def test_location_omitted_when_none(self):
@@ -535,7 +535,7 @@ class TestBuildDeviationWithLocation:
         ops = build_deviation_operations([result], "mbta")
         assert len(ops) == 1
 
-        doc = ops[0]._doc["$set"]
+        doc = ops[0]._doc["$setOnInsert"]
         assert "location" not in doc
 
     def test_mixed_location_and_no_location(self):
@@ -564,8 +564,8 @@ class TestBuildDeviationWithLocation:
         ops = build_deviation_operations([dev_with_loc, dev_without_loc], "mbta")
         assert len(ops) == 2
 
-        doc_with = ops[0]._doc["$set"]
-        doc_without = ops[1]._doc["$set"]
+        doc_with = ops[0]._doc["$setOnInsert"]
+        doc_without = ops[1]._doc["$setOnInsert"]
 
         assert "location" in doc_with
         assert doc_with["location"]["type"] == "Point"
@@ -605,7 +605,7 @@ class TestBuildDeviationWithRouteEnrichment:
             route_long_name="Red Line",
         )
         ops = build_deviation_operations([result], "mbta")
-        doc = ops[0]._doc["$set"]
+        doc = ops[0]._doc["$setOnInsert"]
         assert doc["route_id"] == "Red"
         assert doc["route_long_name"] == "Red Line"
 
@@ -620,7 +620,7 @@ class TestBuildDeviationWithRouteEnrichment:
             deviation_seconds=300,
         )
         ops = build_deviation_operations([result], "mbta")
-        doc = ops[0]._doc["$set"]
+        doc = ops[0]._doc["$setOnInsert"]
         assert "route_id" not in doc
         assert "route_long_name" not in doc
 
@@ -648,8 +648,8 @@ class TestBuildDeviationWithRouteEnrichment:
             deviation_seconds=120,
         )
         ops = build_deviation_operations([dev_with_route, dev_without_route], "mbta")
-        doc_with = ops[0]._doc["$set"]
-        doc_without = ops[1]._doc["$set"]
+        doc_with = ops[0]._doc["$setOnInsert"]
+        doc_without = ops[1]._doc["$setOnInsert"]
 
         assert doc_with["route_id"] == "Red"
         assert doc_with["route_long_name"] == "Red Line"

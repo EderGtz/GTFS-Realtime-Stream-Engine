@@ -1,29 +1,14 @@
 """
 Writes aggregated hourly route statistics to PostgreSQL.
 
-Two responsibilities:
-1. HourlyAccumulator. Collects per-window deviation/bunching data grouped
-   by route, and flushes aggregated HourlyStats at hour boundaries.
-2. PgWriter. Persists HourlyStats rows to the route_hourly_stats table
-   via INSERT ... ON CONFLICT (upsert).
-
-The accumulator sits in the analytics engine's on_window_result callback
-alongside the existing MongoDB writer; both get every WindowResult, but
-the PG accumulator only writes when the hour boundary is crossed.
-
-Why accumulate in memory instead of SQL accumulation:
-- p95 cannot be computed incrementally in SQL (needs all values for the hour).
-- Keeping deviation values in memory for one hour is bounded (~few thousand
-  across all routes) and lets us compute true percentiles.
-- The upsert is a single clean write per route per hour, not a complex
-  ON CONFLICT DO UPDATE with weighted-average formulas.
+summarize_hour() turns the documents of one hour into rows, and PgWriter
+upserts them. hourly_history.py decides which hours to write and when.
 """
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime
-from typing import TYPE_CHECKING
 
 import psycopg2
 from psycopg2.extensions import connection as PgConnection
@@ -37,9 +22,6 @@ from db.pg_schema import (
     HourlyStats,
 )
 from utils.logger import get_logger
-
-if TYPE_CHECKING:
-    from consumer import WindowResult
 
 logger = get_logger("analytics-engine.pg_writer")
 
@@ -64,125 +46,43 @@ def _compute_p95(sorted_values: list[float]) -> float:
     )
 
 
-class HourlyAccumulator:
+def summarize_hour(
+    agency_id: str,
+    hour: datetime,
+    deviations: list[dict],
+    bunched_routes: list[str],
+) -> list[HourlyStats]:
+    """One row per route from everything stored for that hour.
+
+    Args:
+        deviations: documents with vehicle_id, deviation_seconds and,
+            when the trip is known, route_id.
+        bunched_routes: the route of every bunching event that began then.
     """
-    Collects per-window, per-route deviation and bunching data, and flushes
-    aggregated HourlyStats when the hour boundary is crossed.
+    by_route: dict[str, list[dict]] = defaultdict(list)
+    for document in deviations:
+        by_route[document.get("route_id") or "unknown"].append(document)
+    bunching = Counter(bunched_routes)
 
-    Usage in main.py's on_window_result callback:
-
-        accumulator.accumulate(window_result)
-        flushed = accumulator.maybe_flush(current_time)
-        if flushed:
-            pg_writer.upsert_hourly_stats(flushed)
-    """
-
-    def __init__(self, agency_id: str) -> None:
-        self.agency_id = agency_id
-        self._current_hour: datetime | None = None
-        # Per-route accumulators for the current hour.
-        # deviations: list of |deviation_seconds| values (for p95)
-        # vehicle_ids: set of distinct vehicles (for vehicle_count)
-        # on_time_count / total_count: for on_time_pct
-        # new_bunching: count of "new" bunching actions only
-        self._route_data: dict[str, dict] = defaultdict(
-            lambda: {
-                "deviations": [],
-                "vehicle_ids": set(),
-                "on_time_count": 0,
-                "total_count": 0,
-                "new_bunching": 0,
-            }
-        )
-
-    def accumulate(self, result: WindowResult) -> None:
-        """Feed one window's results into the accumulator.
-
-        Deviations are grouped by route_id. Bunching actions are counted
-        by "new" only: an "update" action means the event was already
-        counted in a previous window/hour.
-        """
-        for dev in result.new_deviations:
-            route_id = dev.route_id or "unknown"
-            data = self._route_data[route_id]
-            abs_dev = abs(dev.deviation_seconds)
-            data["deviations"].append(abs_dev)
-            data["vehicle_ids"].add(dev.vehicle_id)
-            data["total_count"] += 1
-            if abs_dev <= ON_TIME_THRESHOLD_SECONDS:
-                data["on_time_count"] += 1
-
-        for action, event in result.bunching_actions:
-            if action == "new":
-                self._route_data[event.route_id]["new_bunching"] += 1
-
-    def maybe_flush(self, reference_time: datetime) -> list[HourlyStats] | None:
-        """Check if the hour boundary has been crossed. If so, aggregate
-        the accumulated data into HourlyStats rows and reset.
-
-        Args:
-            reference_time: The current time (timezone-aware). Used to
-                determine the hour boundary.
-
-        Returns:
-            List of HourlyStats if the hour changed, None otherwise.
-        """
-        # Truncate to hour boundary
-        current_hour = reference_time.replace(minute=0, second=0, microsecond=0)
-
-        if self._current_hour is None:
-            # First call. Just record the hour, don't flush empty data.
-            self._current_hour = current_hour
-            return None
-
-        if current_hour == self._current_hour:
-            # Still in the same hour, keep accumulating.
-            return None
-
-        # Hour boundary crossed; flush previous hour's data.
-        flushed = self._flush(self._current_hour)
-        self._current_hour = current_hour
-        return flushed
-
-    def flush_remaining(self) -> list[HourlyStats] | None:
-        """Flush whatever has accumulated so far. Called on shutdown to
-        avoid losing the current partial hour's data."""
-        if self._current_hour is None or not self._route_data:
-            return None
-        return self._flush(self._current_hour)
-
-    def _flush(self, hour: datetime) -> list[HourlyStats]:
-        """Aggregate accumulated data into HourlyStats rows and reset."""
-        stats: list[HourlyStats] = []
-        for route_id, data in self._route_data.items():
-            if data["total_count"] == 0 and data["new_bunching"] == 0:
-                continue
-
-            sorted_devs = sorted(data["deviations"])
-            total = data["total_count"]
-
-            stats.append(
-                HourlyStats(
-                    agency_id=self.agency_id,
-                    route_id=route_id,
-                    hour=hour,
-                    avg_deviation=(sum(sorted_devs) / total) if total > 0 else 0.0,
-                    p95_deviation=_compute_p95(sorted_devs),
-                    vehicle_count=len(data["vehicle_ids"]),
-                    on_time_pct=round((data["on_time_count"] / total) * 100, 1)
-                    if total > 0
-                    else 0.0,
-                    bunching_events=data["new_bunching"],
-                )
+    stats: list[HourlyStats] = []
+    for route_id in sorted(by_route.keys() | bunching.keys()):
+        documents = by_route.get(route_id, [])
+        absolute = sorted(abs(d["deviation_seconds"]) for d in documents)
+        total = len(absolute)
+        on_time = sum(1 for value in absolute if value <= ON_TIME_THRESHOLD_SECONDS)
+        stats.append(
+            HourlyStats(
+                agency_id=agency_id,
+                route_id=route_id,
+                hour=hour,
+                avg_deviation=sum(absolute) / total if total > 0 else 0.0,
+                p95_deviation=_compute_p95(absolute),
+                vehicle_count=len({d["vehicle_id"] for d in documents}),
+                on_time_pct=round(on_time / total * 100, 1) if total > 0 else 0.0,
+                bunching_events=bunching[route_id],
             )
-
-        self._route_data.clear()
-        logger.info(
-            "Flushed %d route(s) for hour %s to PostgreSQL accumulator",
-            len(stats),
-            hour.isoformat(),
         )
-        return stats
+    return stats
 
 
 class PgWriter:
@@ -275,6 +175,17 @@ class PgWriter:
                     exc_info=True,
                 )
             return 0
+
+    def latest_hour(self, agency_id: str) -> datetime | None:
+        """The newest hour with a row, which may still be incomplete."""
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT max(hour) FROM route_hourly_stats WHERE agency_id = %s",
+                (agency_id,),
+            )
+            row = cur.fetchone()
+        self._conn.commit()
+        return row[0] if row else None
 
     def reconnect(self) -> None:
         """Replace a dead connection after a PostgreSQL restart.

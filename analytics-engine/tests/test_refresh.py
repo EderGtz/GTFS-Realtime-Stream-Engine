@@ -39,9 +39,9 @@ def _make_zip_bytes(
     exercise the incomplete-bundle guard.
     """
     all_files = {
-        "trips.txt": "trip_id\n",
+        "trips.txt": "route_id,trip_id\n",
         "stops.txt": "stop_id\n",
-        "stop_times.txt": "trip_id,stop_sequence\n",
+        "stop_times.txt": "trip_id,stop_sequence,arrival_time,departure_time\n",
         "routes.txt": "route_id\n",
     }
     all_files.update(files or {})
@@ -405,3 +405,22 @@ class TestAtomicSwap:
         ).read_text() == "Mon, 02 Nov 2026 10:00:00 GMT"
         assert download_and_extract_gtfs(tmp_path, url=GTFS_URL) is False
         assert calls["get"] == 1
+
+
+def test_a_bundle_the_loader_would_reject_keeps_the_current_one(tmp_path, monkeypatch):
+    """Once swapped in, the validators would call it up to date and the engine
+    could not start until the provider published again."""
+    (tmp_path / "trips.txt").write_text("the good one")
+    content = _make_zip_bytes({"stop_times.txt": "trip_id,stop_sequence\n"})
+    monkeypatch.setattr(
+        "gtfs_static.refresh.requests.head", lambda *a, **kw: _make_head_response()
+    )
+    monkeypatch.setattr(
+        "gtfs_static.refresh.requests.get",
+        lambda *a, **kw: _make_get_response(content),
+    )
+
+    assert download_and_extract_gtfs(tmp_path, url=GTFS_URL) is False
+
+    assert (tmp_path / "trips.txt").read_text() == "the good one"
+    assert not (tmp_path / ".etag").exists()

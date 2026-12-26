@@ -37,16 +37,14 @@ rather than adding a stop-flag to AnalyticsConsumer's loop itself.
 import datetime
 import signal
 import sys
-import threading
-import time
 from pathlib import Path
 
 from alerting import DataQualityAlerter, HealthcheckNotifier
 from config import AppConfig
 from connector import load_connector
 from consumer import AnalyticsConsumer, WindowResult, download_and_extract_gtfs
-from db.pg_schema import HourlyStats
-from db.pg_writer import HourlyAccumulator, PgWriter
+from db.hourly_history import HourlyHistory
+from db.pg_writer import PgWriter
 from db.writer import (
     MetricsWriter,
     PersistWindowResult,
@@ -62,19 +60,17 @@ def _handle_sigterm(signum, frame) -> None:
     raise KeyboardInterrupt()
 
 
+# Read by the compose healthcheck. The consumer loop touches it, so it means "the
+# engine is working", not just "the process exists": the deployment waits for it
+# before accepting a new version. A quiet feed does not stop it.
+HEARTBEAT_FILE = Path("/tmp/analytics-heartbeat")
+
+
 def main() -> None:
     signal.signal(signal.SIGTERM, _handle_sigterm)
 
-    # Liveness heartbeat for the compose healthcheck: a daemon thread touches
-    # a file every 30s while the process is alive. Deliberately liveness-only —
-    # "no data flowing" (quiet feed) must not mark the container unhealthy.
-    def _heartbeat() -> None:
-        beat = Path("/tmp/analytics-heartbeat")
-        while True:
-            beat.touch()
-            time.sleep(30)
-
-    threading.Thread(target=_heartbeat, daemon=True).start()
+    # A file left by an earlier process would make this one look healthy.
+    HEARTBEAT_FILE.unlink(missing_ok=True)
 
     try:
         config = AppConfig.from_env()
@@ -86,9 +82,14 @@ def main() -> None:
     logger.info("Checking for GTFS-static updates on startup...")
     download_and_extract_gtfs(url=feed.static_url)
 
-    writer = MetricsWriter(mongo_uri=config.mongo_uri, agency_id=feed.id)
+    writer = MetricsWriter(
+        mongo_uri=config.mongo_uri,
+        agency_id=feed.id,
+        db_name=config.mongo_database,
+    )
     pg_writer = PgWriter(dsn=config.pg_dsn)
-    accumulator = HourlyAccumulator(agency_id=feed.id)
+    history = HourlyHistory(source=writer, sink=pg_writer)
+    history.resume(datetime.datetime.now(datetime.UTC))
 
     # data-level alerts + the pipeline_status heartbeat behind
     # GET /v1/pipeline/status. The poller's dead-man's switch lives in the
@@ -99,61 +100,6 @@ def main() -> None:
         notifier=HealthcheckNotifier(config.healthcheck_data_url),
         deviation_count_between=writer.count_deviations_between,
     )
-
-    # Postgres is the historical-stats side store: a failure there must not
-    # kill the consumer or block offset commits (Mongo is the live-state store).
-    # Flushed hours are buffered here and retried on later windows instead.
-    # The buffer is one row per route per hour, so unbounded growth is not a
-    # practical concern.
-    PG_RETRY_INTERVAL_SECONDS = 60
-    pending_pg_rows: list[HourlyStats] = []
-    next_pg_retry_at = 0.0
-
-    def flush_pending_pg_rows(force: bool = False) -> bool:
-        """Try to persist buffered rows. Returns True when nothing is pending.
-
-        PgWriter.upsert_hourly_stats() logs and returns 0 on a database error
-        rather than raising, so success is detected from the return value.
-        After a failure the connection may be dead (Postgres restarted), so
-        reconnect before the next attempt.
-        """
-        nonlocal next_pg_retry_at, pg_writer
-        if not pending_pg_rows:
-            return True
-
-        now = time.monotonic()
-        if not force and now < next_pg_retry_at:
-            return False
-
-        try:
-            written = pg_writer.upsert_hourly_stats(pending_pg_rows)
-        except Exception:
-            logger.exception(
-                "PostgreSQL upsert raised; %d row(s) buffered for retry.",
-                len(pending_pg_rows),
-            )
-            written = 0
-
-        if written == len(pending_pg_rows):
-            pending_pg_rows.clear()
-            next_pg_retry_at = 0.0
-            return True
-
-        next_pg_retry_at = now + PG_RETRY_INTERVAL_SECONDS
-        logger.warning(
-            "PostgreSQL upsert failed; %d row(s) buffered, retrying in %ds.",
-            len(pending_pg_rows),
-            PG_RETRY_INTERVAL_SECONDS,
-        )
-        try:
-            pg_writer.reconnect()
-        except Exception:
-            logger.exception("PostgreSQL reconnect failed; will retry later.")
-        return False
-
-    def pg_upsert(rows: list[HourlyStats]) -> None:
-        pending_pg_rows.extend(rows)
-        flush_pending_pg_rows(force=True)
 
     def on_window_result(result: WindowResult) -> PersistWindowResult:
         persist_window_result = writer.persist_window(result)
@@ -166,7 +112,7 @@ def main() -> None:
 
         # A retried window already went through everything below on its first
         # attempt (the Mongo write is the only part that failed). Repeating it
-        # would double-count the hour in PostgreSQL and the alert counters.
+        # would double-count the alert counters.
         if result.is_retry:
             return persist_window_result
 
@@ -186,15 +132,11 @@ def main() -> None:
             )
         )
 
-        # Feed into the hourly accumulator for PostgreSQL.
-        # On hour boundary, flush aggregated stats to Postgres.
-        accumulator.accumulate(result)
-        flushed = accumulator.maybe_flush(datetime.datetime.now(datetime.UTC))
-        if flushed:
-            pg_upsert(flushed)
-        else:
-            # Retry buffered rows between hour boundaries (no-op when empty).
-            flush_pending_pg_rows()
+        # PostgreSQL is the historical side store: a failure there must not kill
+        # the consumer or block the offsets.
+        history.observe(result)
+        if persist_window_result["success"]:
+            history.write_closed_hours()
 
         return persist_window_result
 
@@ -210,6 +152,7 @@ def main() -> None:
         topic=config.kafka_topic,
         feed=feed,
         on_window_result=on_window_result,
+        on_alive=HEARTBEAT_FILE.touch,
         retry_base_seconds=config.mongo_retry_base_seconds,
         retry_max_seconds=config.mongo_retry_max_seconds,
         retry_jitter_seconds=config.mongo_retry_jitter_seconds,
@@ -223,21 +166,7 @@ def main() -> None:
         logger.exception("Fatal error during execution. Exiting.")
         sys.exit(1)
     finally:
-        # Flush any partial hour's data before closing.
-        flushed = accumulator.flush_remaining()
-        if flushed:
-            pg_upsert(flushed)
-        elif pending_pg_rows:
-            flush_pending_pg_rows(force=True)
-        # The attempt above may have triggered a reconnect; try once more on
-        # the fresh connection before giving up.
-        if pending_pg_rows:
-            flush_pending_pg_rows(force=True)
-        if pending_pg_rows:
-            logger.error(
-                "Dropping %d PostgreSQL row(s) at shutdown: database still unavailable.",
-                len(pending_pg_rows),
-            )
+        # Nothing to save here: the next start rebuilds the unfinished hour.
         pg_writer.close()
         writer.close()
         logger.info("Shutdown complete. Analytics Engine stopped")
