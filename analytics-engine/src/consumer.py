@@ -83,6 +83,7 @@ from pathlib import Path
 import pandas as pd
 from confluent_kafka import Consumer, KafkaException
 
+from connector import Connector
 from db.writer import PersistWindowResult
 from gtfs_static.loader import GtfsStaticData
 from gtfs_static.refresh import download_and_extract_gtfs
@@ -98,14 +99,14 @@ from metrics.schedule_deviation import (
     MatchingStats,
     compute_arrival_deviations,
     compute_matching_stats,
-    to_eastern,
+    to_agency_time,
 )
 from utils.logger import get_logger
 
 logger = get_logger("analytics-engine.consumer")
 
 WINDOW_SECONDS = 60
-OVERLAP_SECONDS = MIN_CONSECUTIVE_OBSERVATIONS * POLL_INTERVAL_SECONDS
+OVERLAP_SECONDS = MIN_CONSECUTIVE_OBSERVATIONS * POLL_INTERVAL_SECONDS  # at 15 s
 
 # How long a dedup/tracker entry is kept before being purged, bounding memory growth
 # for a long-running process. Generous relative to OVERLAP_SECONDS since an event
@@ -114,6 +115,9 @@ OVERLAP_SECONDS = MIN_CONSECUTIVE_OBSERVATIONS * POLL_INTERVAL_SECONDS
 TRACKER_RETENTION_SECONDS = WINDOW_SECONDS * 10
 
 GTFS_REFRESH_INTERVAL_SECONDS = 24 * 60 * 60  # matches the "recurring interval" spec
+
+# A failed reload is likely to fail again, and each try parses the whole bundle.
+RELOAD_RETRY_SECONDS = 10 * 60
 
 # Reject deviations beyond this threshold — they indicate ghost shifts,
 # schedule-matching bugs at day boundaries, or vehicles running on a
@@ -138,7 +142,8 @@ class PingWindowBuffer:
     strategy in this module's docstring for why the carry-forward exists.
     """
 
-    def __init__(self, overlap_seconds: int = OVERLAP_SECONDS):
+    def __init__(self, timezone: str, overlap_seconds: int = OVERLAP_SECONDS):
+        self.timezone = timezone
         self.overlap_seconds = overlap_seconds
         self._rows: list[dict] = []
 
@@ -156,13 +161,15 @@ class PingWindowBuffer:
 
         df = pd.DataFrame(self._rows)
         # The ingestion service publishes `timestamp` in UTC.  The metrics
-        # modules need an Eastern-timezone column, so we create it here.
-        df["timestamp_eastern"] = df["timestamp"].apply(to_eastern)
+        # modules need a column in the agency's timezone, so we create it here.
+        df["timestamp_local"] = df["timestamp"].apply(
+            to_agency_time, timezone=self.timezone
+        )
 
-        cutoff = df["timestamp_eastern"].max() - pd.Timedelta(
+        cutoff = df["timestamp_local"].max() - pd.Timedelta(
             seconds=self.overlap_seconds
         )
-        carry_forward = df[df["timestamp_eastern"] >= cutoff]
+        carry_forward = df[df["timestamp_local"] >= cutoff]
         self._rows = carry_forward.to_dict("records")
 
         return df
@@ -174,8 +181,13 @@ class _BunchingEventTracker:
     overlap alone isn't sufficient without this.
     """
 
-    def __init__(self, retention_seconds: int = TRACKER_RETENTION_SECONDS):
+    def __init__(
+        self,
+        retention_seconds: int = TRACKER_RETENTION_SECONDS,
+        poll_seconds: int = POLL_INTERVAL_SECONDS,
+    ):
         self.retention_seconds = retention_seconds
+        self.poll_seconds = poll_seconds
         self._last_seen: dict[tuple, BunchingEvent] = {}
 
     def _key(self, event: BunchingEvent) -> tuple:
@@ -208,7 +220,7 @@ class _BunchingEventTracker:
                 continue
 
             is_continuation = event.start_time <= previous.end_time + pd.Timedelta(
-                seconds=POLL_INTERVAL_SECONDS
+                seconds=self.poll_seconds
             )
 
             if is_continuation and event.end_time > previous.end_time:
@@ -343,6 +355,7 @@ class AnalyticsConsumer:
         self,
         kafka_config: dict,
         topic: str,
+        feed: Connector,
         gtfs_dir: Path | str | None = None,
         on_window_result: Callable[[WindowResult], PersistWindowResult] | None = None,
         window_seconds: int = WINDOW_SECONDS,
@@ -353,17 +366,27 @@ class AnalyticsConsumer:
     ):
         self.consumer = Consumer(kafka_config)
         self.topic = topic
+        self.feed = feed
+        self._ignored_agencies: set[str] = set()
         self.window_seconds = window_seconds
         self.on_window_result = on_window_result or self._default_sink
 
-        self.static_data = GtfsStaticData(gtfs_dir) if gtfs_dir else GtfsStaticData()
+        self.static_data = (
+            GtfsStaticData(gtfs_dir, timezone=feed.timezone)
+            if gtfs_dir
+            else GtfsStaticData(timezone=feed.timezone)
+        )
         self._gtfs_dir = gtfs_dir  # stored for refresh.download_and_extract_gtfs
         self.static_data.load()
         self._gtfs_refresh_interval = gtfs_refresh_interval_seconds
         self._last_gtfs_refresh_check = time.time()
+        self._next_date_reload_at = 0.0
 
-        self.buffer = PingWindowBuffer()
-        self.bunching_tracker = _BunchingEventTracker()
+        self.buffer = PingWindowBuffer(
+            feed.timezone,
+            overlap_seconds=MIN_CONSECUTIVE_OBSERVATIONS * feed.poll_seconds,
+        )
+        self.bunching_tracker = _BunchingEventTracker(poll_seconds=feed.poll_seconds)
         self.deviation_tracker = _DeviationResultTracker()
 
         # Exponential backoff state for MongoDB persist failures.
@@ -475,7 +498,8 @@ class AnalyticsConsumer:
             return None
 
     def _maybe_refresh_gtfs_static(self) -> None:
-        if self.static_data.service_date_stale():
+        now = time.time()
+        if self.static_data.service_date_stale() and now >= self._next_date_reload_at:
             try:
                 self.static_data.load()
                 logger.info(
@@ -483,6 +507,7 @@ class AnalyticsConsumer:
                     "active-service window."
                 )
             except (FileNotFoundError, ValueError) as err:
+                self._next_date_reload_at = now + RELOAD_RETRY_SECONDS
                 logger.error(
                     "GTFS-static date reload failed, continuing with previous "
                     "snapshot: %s",
@@ -490,14 +515,13 @@ class AnalyticsConsumer:
                 )
 
         # Network check (HEAD / ETag / download) stays on the daily interval.
-        now = time.time()
         if now - self._last_gtfs_refresh_check < self._gtfs_refresh_interval:
             return
         self._last_gtfs_refresh_check = now
 
         try:
-            # Step 1: fetch the latest ZIP from MBTA if the remote changed.
-            download_kwargs: dict = {}
+            # Step 1: fetch the latest ZIP of the feed if the remote changed.
+            download_kwargs: dict = {"url": self.feed.static_url}
             if self._gtfs_dir is not None:
                 download_kwargs["target_dir"] = self._gtfs_dir
             download_and_extract_gtfs(**download_kwargs)
@@ -583,7 +607,7 @@ class AnalyticsConsumer:
         if pings.empty:
             return None
         total_records = len(pings)
-        reference_time = pings["timestamp_eastern"].max()
+        reference_time = pings["timestamp_local"].max()
 
         # count how the raw pings matched the schedule BEFORE any
         # scoping/collapsing -- see compute_matching_stats for why. Defensive by
@@ -619,9 +643,12 @@ class AnalyticsConsumer:
                 self.static_data.direction_lookup,
                 trip_terminals=self.static_data.trip_terminal_lookup,
                 return_separated=True,
+                poll_seconds=self.feed.poll_seconds,
             )
             bunching_events = detect_bunching_events(
-                close_pairs, separated_pairs=separated_pairs
+                close_pairs,
+                separated_pairs=separated_pairs,
+                poll_seconds=self.feed.poll_seconds,
             )
 
             bunching_actions = self.bunching_tracker.reconcile(
@@ -706,6 +733,30 @@ class AnalyticsConsumer:
 
         return result
 
+    def _buffer_message(self, value: bytes) -> None:
+        """Keep a ping only if it belongs to this engine's agency.
+
+        The topic carries every agency and their ids overlap: two agencies can
+        both have a vehicle "1001" or a route "1".
+        """
+        try:
+            ping = json.loads(value.decode("utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            logger.warning("Skipping malformed message.")
+            return
+        if not isinstance(ping, dict):
+            logger.warning("Skipping malformed message.")
+            return
+
+        agency_id = ping.get("agency_id")
+        if agency_id == self.feed.id:
+            self.buffer.add(ping)
+            return
+        label = str(agency_id)
+        if label not in self._ignored_agencies:
+            self._ignored_agencies.add(label)
+            logger.info("Ignoring pings of agency '%s'.", label)
+
     def run(self) -> None:
         self.consumer.subscribe([self.topic])
         logger.info(
@@ -731,11 +782,7 @@ class AnalyticsConsumer:
                         logger.warning("Skipping Kafka message with no value")
                         continue
 
-                    try:
-                        self.buffer.add(json.loads(value.decode("utf-8")))
-                    except (json.JSONDecodeError, KeyError, UnicodeDecodeError):
-                        logger.warning("Skipping malformed message.")
-                        continue
+                    self._buffer_message(value)
 
                 self._maybe_refresh_gtfs_static()
 

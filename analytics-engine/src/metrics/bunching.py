@@ -34,7 +34,8 @@ import pandas as pd
 from gtfs_static.loader import StopInfo
 
 METERS_PER_DEGREE = 111_320
-POLL_INTERVAL_SECONDS = 15  # matches BASE_INTERVAL_MS in poller.ts
+# Cadence the thresholds below were measured at (MBTA). Other feeds pass their own.
+POLL_INTERVAL_SECONDS = 15
 DISTANCE_THRESHOLD_METERS = 100  # notebook 04, Section C
 MIN_CONSECUTIVE_OBSERVATIONS = 2  # notebook 04, Section C
 TERMINAL_RADIUS_METERS = 250  # staging/layover proximity, see find_close_pairs
@@ -67,12 +68,14 @@ def displacement_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> f
     return sqrt(dx**2 + dy**2)
 
 
-def _bucket(timestamp: pd.Timestamp) -> pd.Timestamp:
+def _bucket(
+    timestamp: pd.Timestamp, poll_seconds: int = POLL_INTERVAL_SECONDS
+) -> pd.Timestamp:
     if timestamp.tzinfo is None:
-        return timestamp.floor(f"{POLL_INTERVAL_SECONDS}s")
+        return timestamp.floor(f"{poll_seconds}s")
     return (
         timestamp.tz_convert("UTC")
-        .floor(f"{POLL_INTERVAL_SECONDS}s")
+        .floor(f"{poll_seconds}s")
         .tz_convert(timestamp.tzinfo)
     )
 
@@ -102,12 +105,13 @@ def find_close_pairs(
     distance_threshold_m: float = DISTANCE_THRESHOLD_METERS,
     trip_terminals: dict[str, tuple[StopInfo | None, StopInfo | None]] | None = None,
     return_separated: bool = False,
+    poll_seconds: int = POLL_INTERVAL_SECONDS,
 ) -> pd.DataFrame | tuple[pd.DataFrame, pd.DataFrame]:
     """
     Return every same-route, same-direction, same-poll-bucket vehicle pair within
     distance_threshold_m of each other, at a single point in time.
 
-    `pings` must have vehicle_id, trip_id, route_id, timestamp_eastern, lat, lon.
+    `pings` must have vehicle_id, trip_id, route_id, timestamp_local, lat, lon.
     `direction_lookup` maps trip_id -> direction_id, sourced from an in-memory
     GTFS-static load (per the README's Phase 3 refresh design).
 
@@ -127,7 +131,7 @@ def find_close_pairs(
     df = pings.copy()
     df["direction_id"] = df["trip_id"].map(direction_lookup)
     df = df.dropna(subset=["direction_id", "lat", "lon"])
-    df["time_bucket"] = df["timestamp_eastern"].apply(_bucket)
+    df["time_bucket"] = df["timestamp_local"].apply(_bucket, poll_seconds=poll_seconds)
     df["near_terminal"] = [
         _near_terminal(
             lat, lon, trip_terminals.get(str(trip_id)) if trip_terminals else None
@@ -139,7 +143,7 @@ def find_close_pairs(
     # normal poll jitter. Without this, it can self-pair against itself, producing
     # a meaningless zero-distance pair (found via notebook 04's cluster investigation:
     # showed up as impossible size-1 "clusters" after union-find).
-    df = df.sort_values("timestamp_eastern").drop_duplicates(
+    df = df.sort_values("timestamp_local").drop_duplicates(
         subset=["vehicle_id", "time_bucket"], keep="first"
     )
 
@@ -201,6 +205,7 @@ def detect_bunching_events(
     close_pairs: pd.DataFrame,
     min_consecutive: int = MIN_CONSECUTIVE_OBSERVATIONS,
     separated_pairs: pd.DataFrame | None = None,
+    poll_seconds: int = POLL_INTERVAL_SECONDS,
 ) -> list[BunchingEvent]:
     """
     Collapse consecutive-bucket close-pair observations into discrete bunching events,
@@ -233,20 +238,20 @@ def detect_bunching_events(
                 is_consecutive = False
             else:
                 gap = time_buckets[i] - time_buckets[i - 1]
-                if gap == pd.Timedelta(seconds=POLL_INTERVAL_SECONDS):
+                if gap == pd.Timedelta(seconds=poll_seconds):
                     is_consecutive = True
                 elif separated_pairs is None:
                     # No separation information: conservative, any gap is a break
                     is_consecutive = False
                 else:
                     # Tolerate one skipped poll bucket between observations:
-                    # gaps are quantized to the 15 s bucket grid, so the
+                    # gaps are quantized to the bucket grid, so the
                     # review's suggested 1.5x would be a silent no-op, while
                     # real cadence jitter (~16 s median against the nominal
                     # 15 s) occasionally misses a bucket. An observed
                     # separation in the gap is a real break and never merges.
                     tolerated = gap <= pd.Timedelta(
-                        seconds=POLL_INTERVAL_SECONDS * CONSECUTIVE_TOLERANCE_FACTOR
+                        seconds=poll_seconds * CONSECUTIVE_TOLERANCE_FACTOR
                     )
                     broken = any(
                         time_buckets[i - 1] < b < time_buckets[i] for b in sep_buckets

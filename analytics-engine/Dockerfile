@@ -15,6 +15,10 @@ COPY src/ ./src/
 COPY README.md ./
 RUN uv sync --frozen --no-dev
 
+# An extra build context of docker-compose.yml: connectors/ is outside this folder.
+COPY --from=connectors *.json ./connectors/
+ENV CONNECTORS_DIR=/app/connectors
+
 RUN useradd --no-create-home --uid 10001 app \
     && chown -R app:app /app
 ENV UV_CACHE_DIR=/tmp/uv-cache

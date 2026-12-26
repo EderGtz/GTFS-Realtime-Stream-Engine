@@ -19,6 +19,7 @@ These tests need no Docker and run in the regular unit-test CI job.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import pytest
 from gtfs_fixtures import (
@@ -34,6 +35,11 @@ from metrics.schedule_deviation import gtfs_time_to_seconds
 TIME_RE = re.compile(r"^(\d{1,2}):(\d{2}):(\d{2})$")
 
 
+def open_feed(feed_dir: Path) -> GtfsStaticData:
+    timezone = read_rows(feed_dir, "agency.txt")[0]["agency_timezone"]
+    return GtfsStaticData(feed_dir, timezone=timezone)
+
+
 class TestEveryFixtureLoads:
     """The baseline contract: every curated feed loads without raising and
     produces non-empty lookups, with the service-day filter neither crashing
@@ -42,7 +48,7 @@ class TestEveryFixtureLoads:
 
     @pytest.mark.parametrize("name", ALL_FIXTURES)
     def test_loads_and_builds_all_lookups(self, gtfs_fixture, name):
-        data = GtfsStaticData(gtfs_fixture(name))
+        data = open_feed(gtfs_fixture(name))
         data.load()
 
         assert data.direction_lookup
@@ -65,7 +71,7 @@ class TestEveryFixtureLoads:
             row["trip_id"] for row in trips if row["direction_id"] in ("0", "1")
         }
 
-        data = GtfsStaticData(feed_dir)
+        data = open_feed(feed_dir)
         data.load()
 
         assert set(data.direction_lookup) == expected
@@ -92,7 +98,7 @@ class TestMissingCalendarQuirk:
         feed_dir = gtfs_fixture("wmata-2026-04-29")
         trips = read_rows(feed_dir, "trips.txt")
 
-        data = GtfsStaticData(feed_dir)
+        data = open_feed(feed_dir)
         data.load()
 
         assert len(data.direction_lookup) == len(trips) == 5393
@@ -103,7 +109,7 @@ class TestMissingCalendarQuirk:
         # Real WMATA feed_info.txt has no feed_version column, so the loader's
         # authoritative version signal is unavailable and the file fingerprint
         # fallback must kick in (has_changed() depends on it).
-        data = GtfsStaticData(gtfs_fixture("wmata-2026-04-29"))
+        data = open_feed(gtfs_fixture("wmata-2026-04-29"))
         data.load()
 
         assert (data._current_version or "").startswith("fingerprint:")
@@ -122,7 +128,7 @@ class TestBrokenCoordinateQuirk:
         assert blank_ids  # fixture must keep the quirk density (1147 rows)
         assert len(blank_ids) == 1147
 
-        data = GtfsStaticData(feed_dir)
+        data = open_feed(feed_dir)
         data.load()
 
         for stop_id in blank_ids:
@@ -133,7 +139,7 @@ class TestBrokenCoordinateQuirk:
         assert data.stops_lookup["node-123-platform"].stop_name == "Andrew"
 
     def test_normal_stops_still_have_real_coordinates(self, gtfs_fixture):
-        data = GtfsStaticData(gtfs_fixture("mbta-2019-07-25"))
+        data = open_feed(gtfs_fixture("mbta-2019-07-25"))
         data.load()
 
         located = [
@@ -150,7 +156,7 @@ class TestBrokenCoordinateQuirk:
     def test_feed_version_from_feed_info_is_used(self, gtfs_fixture):
         # The MBTA snapshot ships feed_version in feed_info.txt -- the
         # authoritative version signal must win over the fingerprint fallback.
-        data = GtfsStaticData(gtfs_fixture("mbta-2019-07-25"))
+        data = open_feed(gtfs_fixture("mbta-2019-07-25"))
         data.load()
 
         assert (data._current_version or "").startswith("feed_version:")
@@ -167,7 +173,7 @@ class TestNonNumericTripIdQuirk:
         weird = [row["trip_id"] for row in trips if not row["trip_id"].isdigit()]
         assert weird  # fixture must contain non-numeric trip_ids
 
-        data = GtfsStaticData(feed_dir)
+        data = open_feed(feed_dir)
         data.load()
 
         sample = weird[0]
@@ -197,7 +203,7 @@ class TestPastMidnightTimeQuirk:
         ]
         assert len(late_rows) == 870  # fixture must keep the quirk density
 
-        data = GtfsStaticData(feed_dir)
+        data = open_feed(feed_dir)
         data.load()
 
         row = late_rows[0]
@@ -224,7 +230,7 @@ class TestEmptyRouteLongNameQuirk:
         }
         assert empty_ids == {"SHUTTLE"}
 
-        data = GtfsStaticData(feed_dir)
+        data = open_feed(feed_dir)
         data.load()
 
         assert data.routes_lookup["SHUTTLE"] is None
@@ -244,7 +250,7 @@ class TestDuplicateTripIdQuirk:
         trip_ids = [row["trip_id"] for row in trips]
         assert len(trip_ids) == 2 and len(set(trip_ids)) == 1  # the quirk
 
-        data = GtfsStaticData(feed_dir)
+        data = open_feed(feed_dir)
         data.load()
 
         (duplicated,) = set(trip_ids)
@@ -269,7 +275,7 @@ class TestOrphanStopTimesQuirk:
         orphans = [row for row in stop_times if row["trip_id"] not in trip_ids]
         assert [row["trip_id"] for row in orphans] == ["xyz"]  # the quirk
 
-        data = GtfsStaticData(feed_dir)
+        data = open_feed(feed_dir)
         data.load()
 
         # Kept in the schedule lookup, keyed like any other row...

@@ -94,14 +94,14 @@ def gtfs_dir(tmp_path):
 
 class TestLoad:
     def test_builds_direction_lookup_for_valid_trips(self, gtfs_dir):
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         data.load()
 
         assert data.direction_lookup["12345678"] == 0
         assert data.direction_lookup["ADDED-1584904727"] == 1
 
     def test_excludes_trips_with_missing_direction_id(self, gtfs_dir):
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         data.load()
 
         assert "no_direction_trip" not in data.direction_lookup
@@ -110,7 +110,7 @@ class TestLoad:
         self, gtfs_dir
     ):
         # should not get coerced to NaN or truncated by numeric type inference.
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         data.load()
 
         assert "ADDED-1584904727" in data.direction_lookup
@@ -119,7 +119,7 @@ class TestLoad:
         assert data.stop_times_lookup[key].trip_id == "ADDED-1584904727"
 
     def test_builds_stop_times_lookup_keyed_by_trip_and_sequence(self, gtfs_dir):
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         data.load()
 
         assert len(data.stop_times_lookup) == 3
@@ -129,7 +129,7 @@ class TestLoad:
 
     def test_stop_id_is_loaded_from_stop_times(self, gtfs_dir):
         """stop_id is needed for location enrichment (2dsphere index)."""
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         data.load()
 
         assert data.stop_times_lookup[("12345678", 1)].stop_id == "70001"
@@ -159,7 +159,7 @@ class TestLoad:
         routes = pd.DataFrame([{"route_id": "R1", "route_long_name": "Route 1"}])
         routes.to_csv(tmp_path / "routes.txt", index=False)
 
-        data = GtfsStaticData(tmp_path)
+        data = GtfsStaticData(tmp_path, timezone="America/New_York")
         data.load()
 
         assert data.stop_times_lookup[("t1", 1)].stop_id is None
@@ -168,7 +168,7 @@ class TestLoad:
         # Trip-origin stops commonly have only a departure_time -- schedule_deviation.py
         # relies on this being a real None, not an empty string or NaN float, to
         # correctly skip arrival scoring for these rows.
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         data.load()
 
         entry = data.stop_times_lookup[("12345678", 1)]
@@ -178,7 +178,7 @@ class TestLoad:
     def test_preserves_past_midnight_time_strings_unparsed(self, gtfs_dir):
         # GTFS times >= 24:00:00 must pass through untouched. Parsing them is
         # resolve_scheduled_datetime's job, not this loader's.
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         data.load()
 
         entry = data.stop_times_lookup[("ADDED-1584904727", 1)]
@@ -187,7 +187,7 @@ class TestLoad:
         )  # 25:10:00 (past midnight) in seconds
 
     def test_builds_stops_lookup(self, gtfs_dir):
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         data.load()
 
         assert data.stops_lookup["70001"] == StopInfo(
@@ -198,12 +198,12 @@ class TestLoad:
         (tmp_path / "stops.txt").write_text("stop_id\n1\n")
         # trips.txt, stop_times.txt, and routes.txt deliberately absent
 
-        data = GtfsStaticData(tmp_path)
+        data = GtfsStaticData(tmp_path, timezone="America/New_York")
         with pytest.raises(FileNotFoundError, match="trips.txt"):
             data.load()
 
     def test_failed_reload_preserves_previous_snapshot(self, gtfs_dir):
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         data.load()
 
         original_direction_lookup = data.direction_lookup.copy()
@@ -212,15 +212,7 @@ class TestLoad:
         original_version = data._current_version
 
         # Corrupt the schema of trips.txt.
-        trips = pd.DataFrame(
-            [
-                {
-                    "trip_id": "99999999",
-                    "route_id": "Red",
-                    # direction_id intentionally missing
-                },
-            ]
-        )
+        trips = pd.DataFrame([{"route_id": "Red"}])  # trip_id intentionally missing
         trips.to_csv(gtfs_dir / "trips.txt", index=False)
 
         with pytest.raises(ValueError):
@@ -232,7 +224,7 @@ class TestLoad:
         assert data._current_version == original_version
 
     def test_builds_routes_lookup_from_routes_txt(self, gtfs_dir):
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         data.load()
 
         assert data.routes_lookup["Red"] == "Red Line"
@@ -240,7 +232,7 @@ class TestLoad:
         assert data.routes_lookup["Blue"] is None
 
     def test_routes_lookup_stores_none_for_missing_name(self, gtfs_dir):
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         data.load()
 
         # Blue route has None for route_long_name in the fixture
@@ -266,21 +258,20 @@ class TestLoad:
         stop_times.to_csv(tmp_path / "stop_times.txt", index=False)
         # routes.txt deliberately absent
 
-        data = GtfsStaticData(tmp_path)
+        data = GtfsStaticData(tmp_path, timezone="America/New_York")
         with pytest.raises(FileNotFoundError, match="routes.txt"):
             data.load()
 
     def test_raises_when_routes_txt_missing_required_columns(self, gtfs_dir):
-        """routes.txt must have both route_id and route_long_name."""
-        routes = pd.DataFrame([{"route_id": "Red"}])  # missing route_long_name
+        routes = pd.DataFrame([{"route_long_name": "Red Line"}])  # missing route_id
         routes.to_csv(gtfs_dir / "routes.txt", index=False)
 
-        data = GtfsStaticData(gtfs_dir)
-        with pytest.raises(ValueError, match="route_long_name"):
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
+        with pytest.raises(ValueError, match="route_id"):
             data.load()
 
     def test_builds_trip_route_lookup_from_trips_txt(self, gtfs_dir):
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         data.load()
 
         assert data.trip_route_lookup["12345678"] == "Red"
@@ -314,7 +305,7 @@ class TestLoad:
         routes = pd.DataFrame([{"route_id": "R1", "route_long_name": "Route 1"}])
         routes.to_csv(tmp_path / "routes.txt", index=False)
 
-        data = GtfsStaticData(tmp_path)
+        data = GtfsStaticData(tmp_path, timezone="America/New_York")
         data.load()
 
         assert data.trip_route_lookup["t1"] == "R1"
@@ -323,16 +314,16 @@ class TestLoad:
 
 class TestHasChanged:
     def test_true_before_the_first_load(self, gtfs_dir):
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         assert data.has_changed() is True
 
     def test_false_immediately_after_loading_with_no_file_changes(self, gtfs_dir):
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         data.load()
         assert data.has_changed() is False
 
     def test_true_after_a_required_file_is_modified(self, gtfs_dir):
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         data.load()
 
         time.sleep(0.01)
@@ -346,7 +337,7 @@ class TestHasChanged:
         assert data.has_changed() is True
 
     def test_reload_if_changed_actually_reloads_and_returns_true(self, gtfs_dir):
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         data.load()
         assert "12345678" in data.direction_lookup
 
@@ -365,7 +356,7 @@ class TestHasChanged:
         assert "12345678" not in data.direction_lookup  # old snapshot fully replaced
 
     def test_reload_if_changed_does_nothing_when_nothing_changed(self, gtfs_dir):
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         data.load()
         assert data.reload_if_changed() is False
 
@@ -378,7 +369,7 @@ class TestHasChanged:
             [{"feed_publisher_name": "MBTA", "feed_version": "2026-08-01"}]
         ).to_csv(gtfs_dir / "feed_info.txt", index=False)
 
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         data.load()
         assert data.has_changed() is False
 
@@ -396,7 +387,7 @@ class TestHasChanged:
             ]
         ).to_csv(gtfs_dir / "feed_info.txt", index=False)
 
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         data.load()
         version = data._current_version
 
@@ -406,7 +397,7 @@ class TestHasChanged:
     def test_falls_back_to_fingerprint_when_feed_info_is_empty(self, gtfs_dir):
         (gtfs_dir / "feed_info.txt").write_text("")
 
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         data.load()
         version = data._current_version
 
@@ -424,12 +415,12 @@ class TestServiceDayFilter:
         pd.DataFrame(rows).to_csv(gtfs_dir / "calendar_dates.txt", index=False)
 
     def test_returns_none_when_no_calendar_files(self, gtfs_dir):
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         assert data._build_active_service_ids() is None
 
     def test_returns_none_when_calendar_empty(self, gtfs_dir):
         (gtfs_dir / "calendar.txt").write_text("")
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         assert data._build_active_service_ids() is None
 
     def test_active_weekday_service_included(self, gtfs_dir):
@@ -450,7 +441,7 @@ class TestServiceDayFilter:
                 }
             ],
         )
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         result = data._build_active_service_ids()
         assert result is not None
         # Whether "weekday" is included depends on today's day-of-week,
@@ -489,7 +480,7 @@ class TestServiceDayFilter:
                 },
             ],
         )
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         result = data._build_active_service_ids()
         assert result is not None
         assert "holiday_special" in result
@@ -534,7 +525,7 @@ class TestServiceDayFilter:
                 {"service_id": "weekday", "date": today_str, "exception_type": 2},
             ],
         )
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         result = data._build_active_service_ids()
         assert result is not None
         assert "keep_me" in result
@@ -577,7 +568,7 @@ class TestServiceDayFilter:
                 {"service_id": "holiday", "date": "20261225", "exception_type": 1},
             ],
         )
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         assert data._build_active_service_ids(today) == expected
 
     def test_service_day_filter_reduces_trips(self, gtfs_dir):
@@ -638,14 +629,14 @@ class TestServiceDayFilter:
             ],
         )
 
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         data.load()
         assert "active_trip" in data.direction_lookup
         assert ("inactive_trip", 1) not in data.stop_times_lookup
 
     def test_no_filter_when_trips_lacks_service_id(self, gtfs_dir):
         """Without service_id column, all trips are kept (graceful fallback)."""
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         data.load()
         # The base fixture has 3 trips (one with missing direction),
         # all should be in direction_lookup (minus the one without direction).
@@ -657,19 +648,19 @@ class TestSchemaValidation:
         trips = pd.DataFrame(
             [
                 {
-                    "trip_id": "12345678",
                     "route_id": "Red",
-                    # direction_id intentionally missing
+                    "direction_id": 0,
+                    # trip_id intentionally missing
                 },
             ]
         )
         trips.to_csv(gtfs_dir / "trips.txt", index=False)
 
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
 
         with pytest.raises(
             ValueError,
-            match=r"Missing required column\(s\) in trips\.txt:.*direction_id",
+            match=r"Missing required column\(s\) in trips\.txt:.*trip_id",
         ):
             data.load()
 
@@ -686,7 +677,7 @@ class TestSchemaValidation:
         )
         stop_times.to_csv(gtfs_dir / "stop_times.txt", index=False)
 
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
 
         with pytest.raises(
             ValueError,
@@ -707,7 +698,7 @@ class TestSchemaValidation:
         )
         stops.to_csv(gtfs_dir / "stops.txt", index=False)
 
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
 
         with pytest.raises(
             ValueError,
@@ -805,10 +796,10 @@ class TestServiceDateLifecycle:
         self._write_bundle(tmp_path)
         current = {"date": date(2026, 11, 2)}  # a Monday
         monkeypatch.setattr(
-            "gtfs_static.loader._agency_today", lambda now=None: current["date"]
+            "gtfs_static.loader._agency_today", lambda *_: current["date"]
         )
 
-        data = GtfsStaticData(tmp_path)
+        data = GtfsStaticData(tmp_path, timezone="America/New_York")
         data.load()
         assert ("daily-trip", 1) in data.stop_times_lookup
         assert ("midweek-trip", 1) not in data.stop_times_lookup
@@ -824,20 +815,20 @@ class TestServiceDateLifecycle:
     ):
         self._write_bundle(tmp_path)
         monkeypatch.setattr(
-            "gtfs_static.loader._agency_today", lambda now=None: date(2026, 11, 2)
+            "gtfs_static.loader._agency_today", lambda *_: date(2026, 11, 2)
         )
-        data = GtfsStaticData(tmp_path)
+        data = GtfsStaticData(tmp_path, timezone="America/New_York")
         data.load()
         assert data.reload_if_changed() is False
 
     def test_agency_today_uses_the_service_timezone_not_utc(self):
         # 2026-11-02 03:00 UTC is still 2026-11-01 23:00 in America/New_York.
-        assert _agency_today(datetime(2026, 11, 2, 3, 0, tzinfo=UTC)) == date(
-            2026, 11, 1
-        )
-        assert _agency_today(datetime(2026, 11, 2, 5, 0, tzinfo=UTC)) == date(
-            2026, 11, 2
-        )
+        assert _agency_today(
+            "America/New_York", datetime(2026, 11, 2, 3, 0, tzinfo=UTC)
+        ) == date(2026, 11, 1)
+        assert _agency_today(
+            "America/New_York", datetime(2026, 11, 2, 5, 0, tzinfo=UTC)
+        ) == date(2026, 11, 2)
 
 
 class TestUnfilteredGuard:
@@ -873,7 +864,7 @@ class TestUnfilteredGuard:
                 {"trip_id": "b", "route_id": "R", "direction_id": 0},
             ],
         )
-        data = GtfsStaticData(tmp_path)
+        data = GtfsStaticData(tmp_path, timezone="America/New_York")
         with pytest.raises(ValueError, match="Refusing to build unfiltered"):
             data.load()
 
@@ -883,7 +874,7 @@ class TestUnfilteredGuard:
             tmp_path,
             [{"trip_id": "a", "route_id": "R", "direction_id": 0}],
         )
-        data = GtfsStaticData(tmp_path)
+        data = GtfsStaticData(tmp_path, timezone="America/New_York")
         data.load()
         assert ("a", 1) in data.stop_times_lookup
 
@@ -893,7 +884,7 @@ class TestTripTerminalLookup:
     and last stop so bunching can exclude vehicles staged at a terminal."""
 
     def test_maps_each_trip_to_its_first_and_last_stop(self, gtfs_dir):
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         data.load()
         # gtfs_dir fixture: trip 12345678 runs 70001 (seq 1) -> 70002 (seq 2).
         first, last = data.trip_terminal_lookup["12345678"]
@@ -902,7 +893,7 @@ class TestTripTerminalLookup:
         assert last.stop_id == "70002"
 
     def test_single_stop_trip_maps_to_the_same_stop(self, gtfs_dir):
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         data.load()
         # gtfs_dir fixture: ADDED trip has one stop_time only.
         first, last = data.trip_terminal_lookup["ADDED-1584904727"]
@@ -916,7 +907,7 @@ class TestLoadMetadata:
     reload') and the analytics pipeline_status document."""
 
     def test_loaded_at_and_version_set_on_load(self, gtfs_dir):
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         assert data.loaded_at is None
         assert data.version is None
 
@@ -927,10 +918,68 @@ class TestLoadMetadata:
         assert not data.has_changed()
 
     def test_loaded_at_refreshes_on_reload(self, gtfs_dir):
-        data = GtfsStaticData(gtfs_dir)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         data.load()
         first_loaded_at = data.loaded_at
 
         data.load()
 
         assert data.loaded_at >= first_loaded_at
+
+
+class TestOptionalColumns:
+    """Columns GTFS declares optional must not stop the engine."""
+
+    def test_loads_trips_without_direction_id(self, gtfs_dir):
+        trips = pd.DataFrame([{"trip_id": "12345678", "route_id": "Red"}])
+        trips.to_csv(gtfs_dir / "trips.txt", index=False)
+
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
+        data.load()
+
+        assert data.direction_lookup == {}
+        assert data.trip_route_lookup == {"12345678": "Red"}
+
+    def test_uses_the_short_name_when_there_is_no_long_name_column(self, gtfs_dir):
+        routes = pd.DataFrame([{"route_id": "Red", "route_short_name": "RL"}])
+        routes.to_csv(gtfs_dir / "routes.txt", index=False)
+
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
+        data.load()
+
+        assert data.routes_lookup == {"Red": "RL"}
+
+    def test_keeps_routes_that_have_no_name_at_all(self, gtfs_dir):
+        pd.DataFrame([{"route_id": "Red"}]).to_csv(gtfs_dir / "routes.txt", index=False)
+
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
+        data.load()
+
+        assert data.routes_lookup == {"Red": None}
+
+
+class TestFeedTimezone:
+    def _write_agency(self, gtfs_dir, *timezones):
+        pd.DataFrame(
+            [{"agency_name": "A", "agency_timezone": tz} for tz in timezones]
+        ).to_csv(gtfs_dir / "agency.txt", index=False)
+
+    def test_loads_when_the_feed_declares_the_connector_timezone(self, gtfs_dir):
+        self._write_agency(gtfs_dir, "America/New_York", "America/New_York")
+
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
+        data.load()
+
+        assert data.stop_times_lookup
+
+    def test_refuses_a_feed_from_another_timezone(self, gtfs_dir):
+        self._write_agency(gtfs_dir, "America/Mexico_City")
+
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
+        with pytest.raises(ValueError, match="America/Mexico_City"):
+            data.load()
+
+    def test_the_service_day_follows_the_connector_timezone(self):
+        instant = datetime(2026, 11, 2, 5, 30, tzinfo=UTC)
+        assert _agency_today("America/New_York", instant) == date(2026, 11, 2)
+        assert _agency_today("America/Mexico_City", instant) == date(2026, 11, 1)

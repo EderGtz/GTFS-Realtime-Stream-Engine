@@ -57,7 +57,7 @@ def same_direction_close_pings() -> pd.DataFrame:
                 "route_id": "R1",
                 "lat": 42.0 + 0.00001 * i,
                 "lon": -71.0,
-                "timestamp_eastern": t,
+                "timestamp_local": t,
             }
         )
         rows.append(
@@ -67,7 +67,7 @@ def same_direction_close_pings() -> pd.DataFrame:
                 "route_id": "R1",
                 "lat": 42.0001 + 0.00001 * i,
                 "lon": -71.0,
-                "timestamp_eastern": t,
+                "timestamp_local": t,
             }
         )
     return pd.DataFrame(rows)
@@ -91,7 +91,7 @@ class TestFindClosePairs:
                     "route_id": "R1",
                     "lat": 42.0,
                     "lon": -71.0,
-                    "timestamp_eastern": eastern_ts("2026-08-18 10:00:00"),
+                    "timestamp_local": eastern_ts("2026-08-18 10:00:00"),
                 },
                 {
                     "vehicle_id": "B",
@@ -99,7 +99,7 @@ class TestFindClosePairs:
                     "route_id": "R1",
                     "lat": 42.0001,
                     "lon": -71.0001,
-                    "timestamp_eastern": eastern_ts("2026-08-18 10:00:00"),
+                    "timestamp_local": eastern_ts("2026-08-18 10:00:00"),
                 },
             ]
         )
@@ -116,7 +116,7 @@ class TestFindClosePairs:
                     "route_id": "R1",
                     "lat": 42.0,
                     "lon": -71.0,
-                    "timestamp_eastern": eastern_ts("2026-08-18 10:00:00"),
+                    "timestamp_local": eastern_ts("2026-08-18 10:00:00"),
                 },
                 {
                     "vehicle_id": "B",
@@ -124,7 +124,7 @@ class TestFindClosePairs:
                     "route_id": "R2",
                     "lat": 42.0001,
                     "lon": -71.0001,
-                    "timestamp_eastern": eastern_ts("2026-08-18 10:00:00"),
+                    "timestamp_local": eastern_ts("2026-08-18 10:00:00"),
                 },
             ]
         )
@@ -141,7 +141,7 @@ class TestFindClosePairs:
                     "route_id": "R1",
                     "lat": 42.0,
                     "lon": -71.0,
-                    "timestamp_eastern": eastern_ts("2026-08-18 10:00:00"),
+                    "timestamp_local": eastern_ts("2026-08-18 10:00:00"),
                 },
                 {
                     "vehicle_id": "B",
@@ -149,7 +149,7 @@ class TestFindClosePairs:
                     "route_id": "R1",
                     "lat": 42.01,
                     "lon": -71.0,
-                    "timestamp_eastern": eastern_ts("2026-08-18 10:00:00"),
+                    "timestamp_local": eastern_ts("2026-08-18 10:00:00"),
                 },  # ~1.1km away
             ]
         )
@@ -168,7 +168,7 @@ class TestFindClosePairs:
                     "route_id": "R1",
                     "lat": 42.0,
                     "lon": -71.0,
-                    "timestamp_eastern": eastern_ts("2026-08-18 10:00:00"),
+                    "timestamp_local": eastern_ts("2026-08-18 10:00:00"),
                 },
             ]
         )
@@ -199,7 +199,7 @@ class TestFindClosePairsBucketCollision:
                     "route_id": "R1",
                     "lat": 42.00000,
                     "lon": -71.00000,
-                    "timestamp_eastern": eastern_ts("2026-08-18 10:00:01"),
+                    "timestamp_local": eastern_ts("2026-08-18 10:00:01"),
                 },
                 {
                     "vehicle_id": "A",
@@ -207,7 +207,7 @@ class TestFindClosePairsBucketCollision:
                     "route_id": "R1",
                     "lat": 42.00002,
                     "lon": -71.00000,  # vehicle moved slightly
-                    "timestamp_eastern": eastern_ts("2026-08-18 10:00:06"),
+                    "timestamp_local": eastern_ts("2026-08-18 10:00:06"),
                 },
             ]
         )
@@ -237,7 +237,7 @@ class TestFindClosePairsBucketCollision:
                     "route_id": "R1",
                     "lat": 42.00000,
                     "lon": -71.00000,
-                    "timestamp_eastern": eastern_ts("2026-08-18 10:00:01"),
+                    "timestamp_local": eastern_ts("2026-08-18 10:00:01"),
                 },
                 {
                     "vehicle_id": "A",
@@ -245,7 +245,7 @@ class TestFindClosePairsBucketCollision:
                     "route_id": "R1",
                     "lat": 42.00001,
                     "lon": -71.00000,
-                    "timestamp_eastern": eastern_ts("2026-08-18 10:00:06"),
+                    "timestamp_local": eastern_ts("2026-08-18 10:00:06"),
                 },
                 {
                     "vehicle_id": "B",
@@ -253,7 +253,7 @@ class TestFindClosePairsBucketCollision:
                     "route_id": "R1",
                     "lat": 42.00003,
                     "lon": -71.00000,
-                    "timestamp_eastern": eastern_ts("2026-08-18 10:00:03"),
+                    "timestamp_local": eastern_ts("2026-08-18 10:00:03"),
                 },
             ]
         )
@@ -276,7 +276,7 @@ class TestFindClosePairsBucketCollision:
                     "route_id": "R1",
                     "lat": 42.00000,
                     "lon": -71.00000,
-                    "timestamp_eastern": eastern_ts("2026-08-18 10:00:00"),
+                    "timestamp_local": eastern_ts("2026-08-18 10:00:00"),
                 },
                 {
                     "vehicle_id": "B",
@@ -284,7 +284,7 @@ class TestFindClosePairsBucketCollision:
                     "route_id": "R1",
                     "lat": 42.00001,
                     "lon": -71.00000,
-                    "timestamp_eastern": eastern_ts("2026-08-18 10:00:00"),
+                    "timestamp_local": eastern_ts("2026-08-18 10:00:00"),
                 },
             ]
         )
@@ -315,7 +315,7 @@ class TestDetectBunchingEvents:
                     "route_id": "R1",
                     "lat": 42.0,
                     "lon": -71.0,
-                    "timestamp_eastern": eastern_ts("2026-08-18 10:00:00"),
+                    "timestamp_local": eastern_ts("2026-08-18 10:00:00"),
                 },
                 {
                     "vehicle_id": "B",
@@ -323,7 +323,7 @@ class TestDetectBunchingEvents:
                     "route_id": "R1",
                     "lat": 42.0001,
                     "lon": -71.0,
-                    "timestamp_eastern": eastern_ts("2026-08-18 10:00:00"),
+                    "timestamp_local": eastern_ts("2026-08-18 10:00:00"),
                 },
             ]
         )
@@ -348,7 +348,7 @@ class TestDetectBunchingEvents:
                     "route_id": "R1",
                     "lat": 42.0,
                     "lon": -71.0,
-                    "timestamp_eastern": t,
+                    "timestamp_local": t,
                 }
             )
             rows.append(
@@ -358,7 +358,7 @@ class TestDetectBunchingEvents:
                     "route_id": "R1",
                     "lat": 42.0001,
                     "lon": -71.0,
-                    "timestamp_eastern": t,
+                    "timestamp_local": t,
                 }
             )
         t_far = base + pd.Timedelta(seconds=15 * far_offset)
@@ -369,7 +369,7 @@ class TestDetectBunchingEvents:
                 "route_id": "R1",
                 "lat": 42.0,
                 "lon": -71.0,
-                "timestamp_eastern": t_far,
+                "timestamp_local": t_far,
             }
         )
         rows.append(
@@ -379,7 +379,7 @@ class TestDetectBunchingEvents:
                 "route_id": "R1",
                 "lat": 42.02,
                 "lon": -71.0,
-                "timestamp_eastern": t_far,
+                "timestamp_local": t_far,
             }
         )  # far apart this bucket
 
@@ -420,7 +420,7 @@ class TestDSTAmbiguousHour:
                     "route_id": "R1",
                     "lat": 42.0,
                     "lon": -71.0,
-                    "timestamp_eastern": first_pass,
+                    "timestamp_local": first_pass,
                 },
                 {
                     "vehicle_id": "v2",
@@ -428,7 +428,7 @@ class TestDSTAmbiguousHour:
                     "route_id": "R1",
                     "lat": 42.0,
                     "lon": -71.0,
-                    "timestamp_eastern": first_pass,
+                    "timestamp_local": first_pass,
                 },
             ]
         )
@@ -471,7 +471,7 @@ class TestTerminalStagingExclusion:
                     "route_id": "R1",
                     "lat": lat_a,
                     "lon": -71.0,
-                    "timestamp_eastern": t,
+                    "timestamp_local": t,
                 },
                 {
                     "vehicle_id": "v2",
@@ -479,7 +479,7 @@ class TestTerminalStagingExclusion:
                     "route_id": "R1",
                     "lat": lat_b,
                     "lon": -71.0,
-                    "timestamp_eastern": t,
+                    "timestamp_local": t,
                 },
             ]
         )
@@ -598,7 +598,7 @@ class TestConsecutiveTolerance:
                     "route_id": "R1",
                     "lat": 42.5,
                     "lon": -71.0,
-                    "timestamp_eastern": t,
+                    "timestamp_local": t,
                 },
                 {
                     "vehicle_id": "v2",
@@ -606,7 +606,7 @@ class TestConsecutiveTolerance:
                     "route_id": "R1",
                     "lat": 42.51,
                     "lon": -71.0,
-                    "timestamp_eastern": t,
+                    "timestamp_local": t,
                 },
             ]
         )

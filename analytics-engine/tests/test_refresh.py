@@ -13,6 +13,8 @@ from urllib3.response import HTTPResponse as Urllib3HTTPResponse
 
 from gtfs_static.refresh import download_and_extract_gtfs
 
+GTFS_URL = "https://cdn.mbta.com/MBTA_GTFS.zip"
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -23,7 +25,7 @@ def _make_head_response(etag: str = '"abc123"', status: int = 200):
     resp = requests.Response()
     resp.status_code = status
     resp.headers["ETag"] = f'"{etag.strip(chr(34))}"'
-    resp.url = "https://cdn.mbta.com/MBTA_GTFS.zip"
+    resp.url = GTFS_URL
     return resp
 
 
@@ -61,7 +63,7 @@ def _make_get_response(content: bytes, status: int = 200):
     """
     resp = requests.Response()
     resp.status_code = status
-    resp.url = "https://cdn.mbta.com/MBTA_GTFS.zip"
+    resp.url = GTFS_URL
 
     # urllib3 HTTPResponse wrapping the zip bytes — this is what iter_content reads
     resp.raw = Urllib3HTTPResponse(
@@ -91,7 +93,7 @@ class TestETagCaching:
             lambda *a, **kw: _make_head_response("abc123"),
         )
 
-        result = download_and_extract_gtfs(tmp_path)
+        result = download_and_extract_gtfs(tmp_path, url=GTFS_URL)
 
         assert result is False
         # ZIP should not have been created
@@ -110,7 +112,7 @@ class TestETagCaching:
             lambda *a, **kw: _make_get_response(_make_zip_bytes()),
         )
 
-        result = download_and_extract_gtfs(tmp_path)
+        result = download_and_extract_gtfs(tmp_path, url=GTFS_URL)
 
         assert result is True
         assert (tmp_path / ".etag").read_text() == "new_etag"
@@ -126,7 +128,7 @@ class TestETagCaching:
             lambda *a, **kw: _make_get_response(_make_zip_bytes()),
         )
 
-        result = download_and_extract_gtfs(tmp_path)
+        result = download_and_extract_gtfs(tmp_path, url=GTFS_URL)
 
         assert result is True
         assert (tmp_path / ".etag").read_text() == "first_etag"
@@ -145,7 +147,7 @@ class TestETagCaching:
             lambda *a, **kw: _make_get_response(_make_zip_bytes()),
         )
 
-        result = download_and_extract_gtfs(tmp_path)
+        result = download_and_extract_gtfs(tmp_path, url=GTFS_URL)
 
         assert result is True
 
@@ -171,7 +173,7 @@ class TestDownloadAndExtract:
             lambda *a, **kw: _make_get_response(zip_content),
         )
 
-        download_and_extract_gtfs(tmp_path)
+        download_and_extract_gtfs(tmp_path, url=GTFS_URL)
 
         assert (tmp_path / "trips.txt").exists()
         assert (tmp_path / "stops.txt").exists()
@@ -188,7 +190,7 @@ class TestDownloadAndExtract:
             lambda *a, **kw: _make_get_response(_make_zip_bytes()),
         )
 
-        download_and_extract_gtfs(tmp_path)
+        download_and_extract_gtfs(tmp_path, url=GTFS_URL)
 
         assert not (tmp_path / "MBTA_GTFS.zip").exists()
 
@@ -205,7 +207,7 @@ class TestDownloadAndExtract:
             lambda *a, **kw: _make_get_response(_make_zip_bytes()),
         )
 
-        result = download_and_extract_gtfs(target)
+        result = download_and_extract_gtfs(target, url=GTFS_URL)
 
         assert result is True
         assert target.exists()
@@ -221,7 +223,7 @@ class TestDownloadAndExtract:
             lambda *a, **kw: _make_get_response(_make_zip_bytes()),
         )
 
-        download_and_extract_gtfs(tmp_path)
+        download_and_extract_gtfs(tmp_path, url=GTFS_URL)
 
         assert (tmp_path / ".etag").read_text() == "saved_etag"
 
@@ -239,7 +241,7 @@ class TestDownloadAndExtract:
             lambda *a, **kw: _make_get_response(_make_zip_bytes()),
         )
 
-        download_and_extract_gtfs(tmp_path)
+        download_and_extract_gtfs(tmp_path, url=GTFS_URL)
 
         assert not (tmp_path / ".etag").exists()
 
@@ -254,7 +256,7 @@ class TestErrorHandling:
             lambda *a, **kw: (_ for _ in ()).throw(requests.ConnectionError("DNS")),
         )
 
-        result = download_and_extract_gtfs(tmp_path)
+        result = download_and_extract_gtfs(tmp_path, url=GTFS_URL)
         assert result is False
 
     def test_returns_false_on_download_failure(self, tmp_path, monkeypatch):
@@ -268,7 +270,7 @@ class TestErrorHandling:
             lambda *a, **kw: (_ for _ in ()).throw(requests.ConnectionError("timeout")),
         )
 
-        result = download_and_extract_gtfs(tmp_path)
+        result = download_and_extract_gtfs(tmp_path, url=GTFS_URL)
         assert result is False
 
     def test_returns_false_on_404_head_response(self, tmp_path, monkeypatch):
@@ -278,7 +280,7 @@ class TestErrorHandling:
             lambda *a, **kw: _make_head_response("v1", status=404),
         )
 
-        result = download_and_extract_gtfs(tmp_path)
+        result = download_and_extract_gtfs(tmp_path, url=GTFS_URL)
         assert result is False
 
     def test_returns_false_on_bad_zip(self, tmp_path, monkeypatch):
@@ -292,7 +294,7 @@ class TestErrorHandling:
             lambda *a, **kw: _make_get_response(b"not a zip file"),
         )
 
-        result = download_and_extract_gtfs(tmp_path)
+        result = download_and_extract_gtfs(tmp_path, url=GTFS_URL)
         assert result is False
 
     def test_returns_false_on_empty_zip(self, tmp_path, monkeypatch):
@@ -306,7 +308,7 @@ class TestErrorHandling:
             lambda *a, **kw: _make_get_response(b""),
         )
 
-        result = download_and_extract_gtfs(tmp_path)
+        result = download_and_extract_gtfs(tmp_path, url=GTFS_URL)
         assert result is False
 
 
@@ -339,7 +341,7 @@ class TestAtomicSwap:
             ),
         )
 
-        result = download_and_extract_gtfs(tmp_path)
+        result = download_and_extract_gtfs(tmp_path, url=GTFS_URL)
         assert result is True
         assert not (tmp_path / "calendar_dates.txt").exists()
         assert "new" in (tmp_path / "trips.txt").read_text()
@@ -358,7 +360,7 @@ class TestAtomicSwap:
             ),
         )
 
-        result = download_and_extract_gtfs(tmp_path)
+        result = download_and_extract_gtfs(tmp_path, url=GTFS_URL)
         assert result is False
         assert "old" in (tmp_path / "trips.txt").read_text()
         assert (tmp_path / ".etag").read_text() == "v1"
@@ -375,7 +377,7 @@ class TestAtomicSwap:
             lambda *a, **kw: (_ for _ in ()).throw(requests.ConnectionError("x")),
         )
 
-        result = download_and_extract_gtfs(tmp_path)
+        result = download_and_extract_gtfs(tmp_path, url=GTFS_URL)
         assert result is False
         assert "old" in (tmp_path / "trips.txt").read_text()
         assert (tmp_path / ".etag").read_text() == "v1"
@@ -397,9 +399,9 @@ class TestAtomicSwap:
         )
         monkeypatch.setattr("gtfs_static.refresh.requests.get", fake_get)
 
-        assert download_and_extract_gtfs(tmp_path) is True
+        assert download_and_extract_gtfs(tmp_path, url=GTFS_URL) is True
         assert (
             tmp_path / ".last_modified"
         ).read_text() == "Mon, 02 Nov 2026 10:00:00 GMT"
-        assert download_and_extract_gtfs(tmp_path) is False
+        assert download_and_extract_gtfs(tmp_path, url=GTFS_URL) is False
         assert calls["get"] == 1

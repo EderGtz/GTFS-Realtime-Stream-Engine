@@ -1,9 +1,13 @@
 import os
 from dataclasses import dataclass
+from pathlib import Path
 
 from dotenv import load_dotenv
 
 load_dotenv()
+
+# connectors/ sits at the repository root; the image sets CONNECTORS_DIR.
+_DEFAULT_CONNECTORS_DIR = Path(__file__).resolve().parents[2] / "connectors"
 
 
 @dataclass(frozen=True)
@@ -16,6 +20,8 @@ class AppConfig:
     mongo_retry_max_seconds: float
     mongo_retry_jitter_seconds: float
     pg_dsn: str
+    agency_id: str
+    connectors_dir: str
     healthcheck_data_url: str | None = None
 
     @classmethod
@@ -36,6 +42,10 @@ class AppConfig:
                     os.getenv("MONGO_RETRY_JITTER_SECONDS", "1")
                 ),
                 pg_dsn=os.environ["PG_DSN"],
+                agency_id=os.getenv("AGENCY_ID", "mbta"),
+                connectors_dir=os.getenv(
+                    "CONNECTORS_DIR", str(_DEFAULT_CONNECTORS_DIR)
+                ),
                 healthcheck_data_url=os.getenv("HEALTHCHECKS_DATA_URL") or None,
             )
         except KeyError as e:

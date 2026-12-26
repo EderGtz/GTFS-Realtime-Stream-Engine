@@ -1,6 +1,7 @@
 {
   "id": "metrobus-cdmx",
   "name": "Metrobús",
+  "enabled": false,
   "timezone": "America/Mexico_City",
   "realtime": {
     "vehiclePositionsUrl": null,

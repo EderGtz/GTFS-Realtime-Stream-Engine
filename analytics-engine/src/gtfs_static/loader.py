@@ -31,7 +31,6 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from metrics.schedule_deviation import (
-    AGENCY_TZ,
     ScheduledStopTime,
     gtfs_time_to_seconds,
 )
@@ -51,7 +50,7 @@ MAX_UNFILTERED_STOP_TIMES = 1_500_000
 _DEFAULT_GTFS_DIR = Path(__file__).resolve().parents[2] / "data" / "MBTA_GTFS"
 
 _REQUIRED_COLUMNS = {
-    "trips.txt": {"trip_id", "direction_id"},
+    "trips.txt": {"trip_id"},
     "stop_times.txt": {
         "trip_id",
         "stop_sequence",
@@ -59,18 +58,18 @@ _REQUIRED_COLUMNS = {
         "departure_time",
     },
     "stops.txt": {"stop_id"},
-    "routes.txt": {"route_id", "route_long_name"},
+    "routes.txt": {"route_id"},
 }
 
 logger = get_logger(__name__)
 
 
-def _agency_today(now: datetime | None = None) -> date:
+def _agency_today(timezone: str, now: datetime | None = None) -> date:
     """Today's calendar date in the agency's service-day timezone."""
     ts = now if now is not None else datetime.now(tz=UTC)
     if ts.tzinfo is None:
         ts = ts.replace(tzinfo=UTC)
-    return ts.astimezone(ZoneInfo(AGENCY_TZ)).date()
+    return ts.astimezone(ZoneInfo(timezone)).date()
 
 
 @dataclass(frozen=True)
@@ -89,15 +88,16 @@ class GtfsStaticData:
     Holds one loaded snapshot of GTFS-static data and the lookups derived from it.
 
     Usage:
-        static_data = GtfsStaticData(gtfs_dir)
+        static_data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
         static_data.load()
         ...
         if static_data.has_changed():
             static_data.load()
     """
 
-    def __init__(self, gtfs_dir: Path | str = _DEFAULT_GTFS_DIR):
+    def __init__(self, gtfs_dir: Path | str = _DEFAULT_GTFS_DIR, *, timezone: str):
         self.gtfs_dir = Path(gtfs_dir)
+        self.timezone = timezone
 
         self.direction_lookup: dict[str, int] = {}
         self.stop_times_lookup: dict[tuple[str, int], ScheduledStopTime] = {}
@@ -128,10 +128,12 @@ class GtfsStaticData:
 
         Raises:
             FileNotFoundError: If a required GTFS file is missing.
-            ValueError: If a required file is missing one or more required columns.
+            ValueError: If a required file is missing one or more required columns,
+                or the feed declares another time zone than the connector.
         """
         logger.info(f"Loading GTFS static data from {self.gtfs_dir}...")
         self._validate_files_exist()
+        self._validate_timezone()
 
         trips_df = pd.read_csv(
             self.gtfs_dir / "trips.txt",
@@ -155,7 +157,7 @@ class GtfsStaticData:
         self._validate_columns("stops.txt", stops_df)
         self._validate_columns("routes.txt", routes_df)
 
-        service_date = _agency_today()
+        service_date = _agency_today(self.timezone)
         filtered = False
 
         # Filter to active service days before building lookups.
@@ -258,7 +260,7 @@ class GtfsStaticData:
         the consumer can check it every loop iteration."""
         return (
             self._current_service_date is not None
-            and self._current_service_date != _agency_today()
+            and self._current_service_date != _agency_today(self.timezone)
         )
 
     # --- internals ---
@@ -286,7 +288,7 @@ class GtfsStaticData:
             return None  # keep everything
 
         if today is None:
-            today = _agency_today()
+            today = _agency_today(self.timezone)
         target_dates = [today - timedelta(days=1), today, today + timedelta(days=1)]
         # Kept per date: a holiday removes a service on that date only. One
         # shared set would also drop it from the days before and after.
@@ -366,6 +368,22 @@ class GtfsStaticData:
                 f"Missing required GTFS-static file(s) in {self.gtfs_dir}: {missing}"
             )
 
+    def _validate_timezone(self) -> None:
+        """Schedule times are local to the feed: with the wrong zone every
+        deviation would be off by hours without any error."""
+        agency_path = self.gtfs_dir / "agency.txt"
+        if not agency_path.exists():
+            return
+        agencies = pd.read_csv(agency_path, dtype=str)
+        if "agency_timezone" not in agencies.columns:
+            return
+        declared = set(agencies["agency_timezone"].dropna())
+        if declared and declared != {self.timezone}:
+            raise ValueError(
+                f"agency.txt declares {sorted(declared)}, but the connector "
+                f"says {self.timezone}"
+            )
+
     def _validate_columns(self, filename: str, df: pd.DataFrame) -> None:
         required = _REQUIRED_COLUMNS[filename]
         missing = required - set(df.columns)
@@ -377,6 +395,8 @@ class GtfsStaticData:
 
     @staticmethod
     def _build_direction_lookup(trips_df: pd.DataFrame) -> dict[str, int]:
+        if "direction_id" not in trips_df.columns:  # optional in GTFS
+            return {}
 
         valid = trips_df.dropna(subset=["trip_id", "direction_id"])
         lookup: dict[str, int] = {}
@@ -471,14 +491,18 @@ class GtfsStaticData:
 
         Stores None for missing names so the API returns null consistently
         rather than omitting the field (some MBTA shuttle routes lack a
-        route_long_name).
+        route_long_name). Feeds without that column use route_short_name.
         """
-        lookup: dict[str, str | None] = {}
-        for row in routes_df.itertuples():
-            route_id = str(row.route_id)
-            name = str(row.route_long_name) if pd.notna(row.route_long_name) else None
-            lookup[route_id] = name
-        return lookup
+        name_column = next(
+            (c for c in ("route_long_name", "route_short_name") if c in routes_df),
+            None,
+        )
+        if name_column is None:
+            return {str(route_id): None for route_id in routes_df["route_id"]}
+        return {
+            str(route_id): str(name) if pd.notna(name) else None
+            for route_id, name in zip(routes_df["route_id"], routes_df[name_column])
+        }
 
     @staticmethod
     def _build_trip_terminal_lookup(

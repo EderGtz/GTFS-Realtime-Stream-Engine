@@ -18,7 +18,7 @@ from metrics.schedule_deviation import (
     compute_matching_stats,
     parse_gtfs_time_offset,
     resolve_scheduled_datetime,
-    to_eastern,
+    to_agency_time,
 )
 
 EASTERN = "America/New_York"
@@ -158,7 +158,7 @@ class TestResolveScheduledDatetimeDst:
 
 class TestToEastern:
     def test_converts_naive_utc_to_eastern(self):
-        result = to_eastern("2026-08-18T17:19:15.000Z")
+        result = to_agency_time("2026-08-18T17:19:15.000Z", "America/New_York")
         assert result.tzinfo is not None
         assert str(result.tz) == EASTERN
 
@@ -166,7 +166,7 @@ class TestToEastern:
         # Regardless of what timezone a value displays as, the underlying instant
         # must round-trip correctly (notebook 03, Section A).
         utc_val = pd.Timestamp("2026-08-18 17:19:15", tz="UTC")
-        eastern_val = to_eastern(utc_val)
+        eastern_val = to_agency_time(utc_val, "America/New_York")
         assert eastern_val.tz_convert("UTC") == utc_val
 
 
@@ -181,21 +181,21 @@ def dwell_pings() -> pd.DataFrame:
                 "trip_id": "t1",
                 "current_stop_sequence": 5,
                 "current_status": "STOPPED_AT",
-                "timestamp_eastern": eastern_ts("2026-08-18 10:00:00"),
+                "timestamp_local": eastern_ts("2026-08-18 10:00:00"),
             },
             {
                 "vehicle_id": "v1",
                 "trip_id": "t1",
                 "current_stop_sequence": 5,
                 "current_status": "STOPPED_AT",
-                "timestamp_eastern": eastern_ts("2026-08-18 10:05:00"),
+                "timestamp_local": eastern_ts("2026-08-18 10:05:00"),
             },
             {
                 "vehicle_id": "v1",
                 "trip_id": "t1",
                 "current_stop_sequence": 5,
                 "current_status": "STOPPED_AT",
-                "timestamp_eastern": eastern_ts("2026-08-18 10:20:00"),
+                "timestamp_local": eastern_ts("2026-08-18 10:20:00"),
             },
         ]
     )
@@ -210,9 +210,7 @@ class TestCollapseToFirstArrival:
         # This is the crux of notebook 03 Section E's finding: keeping a LATER ping
         # would inflate the apparent lateness by however long the dwell lasted.
         collapsed = collapse_to_first_arrival(dwell_pings)
-        assert collapsed.iloc[0]["timestamp_eastern"] == eastern_ts(
-            "2026-08-18 10:00:00"
-        )
+        assert collapsed.iloc[0]["timestamp_local"] == eastern_ts("2026-08-18 10:00:00")
 
     def test_ignores_non_stopped_at_pings(self):
         pings = pd.DataFrame(
@@ -222,7 +220,7 @@ class TestCollapseToFirstArrival:
                     "trip_id": "t1",
                     "current_stop_sequence": 5,
                     "current_status": "IN_TRANSIT_TO",
-                    "timestamp_eastern": eastern_ts("2026-08-18 10:00:00"),
+                    "timestamp_local": eastern_ts("2026-08-18 10:00:00"),
                 },
             ]
         )
@@ -240,7 +238,7 @@ class TestCollapseToFirstArrival:
                             "trip_id": "t1",
                             "current_stop_sequence": 6,
                             "current_status": "STOPPED_AT",
-                            "timestamp_eastern": eastern_ts("2026-08-18 10:30:00"),
+                            "timestamp_local": eastern_ts("2026-08-18 10:30:00"),
                         }
                     ]
                 ),
@@ -398,3 +396,10 @@ class TestMatchingStats:
 
         assert total == MatchingStats(15, 10, 3, 2, gate_dropped_events=2)
         assert total.matched_ratio == pytest.approx(10 / 15)
+
+
+def test_schedule_times_resolve_in_the_timezone_of_the_ping():
+    """08:00 in a Mexico City schedule is 14:00 UTC, not the 12:00 of Boston."""
+    actual = to_agency_time("2026-08-18T14:05:00Z", "America/Mexico_City")
+    resolved = resolve_scheduled_datetime(actual, 8 * 3600)
+    assert resolved == pd.Timestamp("2026-08-18T14:00:00Z")

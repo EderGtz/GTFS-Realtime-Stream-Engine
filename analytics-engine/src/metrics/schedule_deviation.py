@@ -5,12 +5,12 @@ Design decisions carried over from 03_schedule_deviation.ipynb (see notebook for
 empirical justification of each):
 
 - All datetime comparisons happen in the agency's own service-day timezone
-  (America/New_York), converted explicitly -- never relying on a database or system
+  (from its connector), converted explicitly -- never relying on a database or system
   default display timezone (notebook 03, Section A: demonstrated to be a real, not
   theoretical, risk -- the extreme-outlier count only dropped to 0% once this
   conversion was made explicit after a DuckDB round-trip).
 - GTFS times >= 24:00:00 (past-midnight trips) are resolved via nearest-anchor
-  matching across the previous/same/next Eastern calendar day (notebook 03, Section C).
+  matching across the previous/same/next local calendar day (notebook 03, Section C).
 - Trips with no stop_id (Shuttle-Generic*/no-schedule replacement service) are excluded
   entirely -- notebook 02 confirmed these have no stop_times.txt entry to match against
   under any strategy (notebook 02, Section C; notebook 01, Section F).
@@ -37,8 +37,6 @@ from datetime import timedelta
 from typing import cast
 
 import pandas as pd
-
-AGENCY_TZ = "America/New_York"
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,12 +97,12 @@ def gtfs_time_to_seconds(time_str: str) -> int:
 
 
 def resolve_scheduled_datetime(
-    actual_eastern: pd.Timestamp, scheduled_seconds: int
+    actual_local: pd.Timestamp, scheduled_seconds: int
 ) -> pd.Timestamp:
     """
     Anchor a pre-parsed GTFS time (integer seconds-of-day) to a real datetime by
     choosing whichever of the previous, same, or next service day lands closest
-    to the actual observed time.
+    to the actual observed time, which must carry the agency's timezone.
 
     The anchor is "noon minus 12 hours" of the service day, exactly as the GTFS
     spec defines schedule times -- NOT plain wall-clock midnight. On a DST
@@ -121,7 +119,7 @@ def resolve_scheduled_datetime(
     the trip's own scheduled start time) if extreme deviations ever become common.
     """
     offset = timedelta(seconds=scheduled_seconds)
-    service_date = actual_eastern.date()
+    service_date = actual_local.date()
 
     candidates = []
     for day_delta in (-1, 0, 1):
@@ -130,19 +128,19 @@ def resolve_scheduled_datetime(
         # GTFS spec anchors here instead of at midnight.
         noon = pd.Timestamp(
             year=day.year, month=day.month, day=day.day, hour=12
-        ).tz_localize(AGENCY_TZ)
+        ).tz_localize(actual_local.tzinfo)
         anchor = noon - pd.Timedelta(hours=12)
         candidates.append(anchor + offset)
-    return min(candidates, key=lambda c: abs((c - actual_eastern).total_seconds()))
+    return min(candidates, key=lambda c: abs((c - actual_local).total_seconds()))
 
 
-def to_eastern(timestamp) -> pd.Timestamp:
+def to_agency_time(timestamp, timezone: str) -> pd.Timestamp:
     """Explicit conversion to the agency's service-day timezone -- never rely on
     whatever timezone a database session or system default happens to display."""
     ts = pd.Timestamp(timestamp)
     if ts.tzinfo is None:
         ts = ts.tz_localize("UTC")
-    return ts.tz_convert(AGENCY_TZ)
+    return ts.tz_convert(timezone)
 
 
 @dataclass(frozen=True)
@@ -268,7 +266,7 @@ def collapse_to_first_arrival(pings: pd.DataFrame) -> pd.DataFrame:
     of how long it waited (notebook 03, Section E).
     """
     stopped = pings[pings["current_status"] == "STOPPED_AT"].copy()
-    stopped = stopped.sort_values("timestamp_eastern")
+    stopped = stopped.sort_values("timestamp_local")
     return stopped.groupby(
         ["vehicle_id", "trip_id", "current_stop_sequence"], as_index=False
     ).first()
@@ -282,7 +280,7 @@ def compute_arrival_deviations(
     Compute arrival-time deviation for each genuine (collapsed) arrival event.
 
     `pings` must already:
-      - have `timestamp_eastern` populated (America/New_York, tz-aware)
+      - have `timestamp_local` populated (agency timezone, tz-aware)
       - exclude rows with a null stop_id (Shuttle-Generic*/no-schedule trips --
         see notebook 02, Section C)
 
@@ -304,11 +302,9 @@ def compute_arrival_deviations(
         if scheduled is None or scheduled.arrival_time is None:
             continue
 
-        actual_eastern = to_eastern(row.timestamp_eastern)
-        scheduled_dt = resolve_scheduled_datetime(
-            actual_eastern, scheduled.arrival_time
-        )
-        deviation = (actual_eastern - scheduled_dt).total_seconds()
+        actual_local = cast(pd.Timestamp, row.timestamp_local)
+        scheduled_dt = resolve_scheduled_datetime(actual_local, scheduled.arrival_time)
+        deviation = (actual_local - scheduled_dt).total_seconds()
 
         results.append(
             DeviationResult(
@@ -317,7 +313,7 @@ def compute_arrival_deviations(
                 stop_sequence=int(stop_sequence),
                 kind="arrival",
                 scheduled_at=scheduled_dt,
-                actual_at=actual_eastern,
+                actual_at=actual_local,
                 deviation_seconds=deviation,
             )
         )
@@ -338,7 +334,7 @@ def compute_departure_deviations(
     extension pending its own empirical check, not a confirmed decision.
     """
     stopped = pings[pings["current_status"] == "STOPPED_AT"].copy()
-    stopped = stopped.sort_values("timestamp_eastern")
+    stopped = stopped.sort_values("timestamp_local")
 
     last_before_departure = stopped.groupby(
         ["vehicle_id", "trip_id", "current_stop_sequence"], as_index=False
@@ -357,11 +353,11 @@ def compute_departure_deviations(
         if scheduled is None or scheduled.departure_time is None:
             continue
 
-        actual_eastern = to_eastern(row.timestamp_eastern)
+        actual_local = cast(pd.Timestamp, row.timestamp_local)
         scheduled_dt = resolve_scheduled_datetime(
-            actual_eastern, scheduled.departure_time
+            actual_local, scheduled.departure_time
         )
-        deviation = (actual_eastern - scheduled_dt).total_seconds()
+        deviation = (actual_local - scheduled_dt).total_seconds()
 
         results.append(
             DeviationResult(
@@ -370,7 +366,7 @@ def compute_departure_deviations(
                 stop_sequence=stop_sequence,
                 kind="departure",
                 scheduled_at=scheduled_dt,
-                actual_at=actual_eastern,
+                actual_at=actual_local,
                 deviation_seconds=deviation,
             )
         )

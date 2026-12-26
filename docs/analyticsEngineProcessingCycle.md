@@ -30,7 +30,7 @@ sequenceDiagram
         Note over C: time.time() - last_window_flush >= WINDOW_SECONDS (60s)
         C->>B: buffer.flush()
         activate B
-        B->>B: Create timestamp_eastern from UTC timestamp
+        B->>B: Create timestamp_local from UTC timestamp
         B->>B: Retain last OVERLAP_SECONDS (30s) as carry-forward
         B-->>C: Returns DataFrame (carry-forward + new pings)
         deactivate B
@@ -76,7 +76,7 @@ The poll timeout is deliberately short (1 second) so the consumer stays responsi
 The buffer implements a **time-windowed with overlap** strategy (explained in detail in `consumer.py`'s module docstring). Each window:
 
 1. **Flushes** all accumulated pings into a DataFrame.
-2. **Creates `timestamp_eastern`** by converting the UTC `timestamp` field from the ingestion service via `to_eastern()`.
+2. **Creates `timestamp_local`**, in the time zone of the connector, by converting the UTC `timestamp` field from the ingestion service via `to_agency_time()`.
 3. **Carries forward** the last `OVERLAP_SECONDS` (30 seconds) of pings into the next window.
 
 The carry-forward exists because a bunching event that starts near the end of one window and continues into the next would otherwise be split across two batches. Neither batch alone might have enough consecutive observations to cross the `MIN_CONSECUTIVE_OBSERVATIONS` threshold (2), causing the event to be silently missed. The overlap ensures boundary-crossing events are visible in full in at least one window.
@@ -175,10 +175,11 @@ The download and reload are intentionally decoupled: the refresh module doesn't 
 | Constant | Value | Rationale |
 |---|---|---|
 | `WINDOW_SECONDS` | 60 | Batch processing interval |
-| `OVERLAP_SECONDS` | 30 | `MIN_CONSECUTIVE_OBSERVATIONS × POLL_INTERVAL_SECONDS` |
-| `POLL_INTERVAL_SECONDS` | 15 | Matches `BASE_INTERVAL_MS` in `poller.ts` |
+| `OVERLAP_SECONDS` | 30 | `MIN_CONSECUTIVE_OBSERVATIONS × POLL_INTERVAL_SECONDS`; other feeds use their own cadence |
+| `POLL_INTERVAL_SECONDS` | 15 | Cadence the thresholds were measured at. The real value is `pollSeconds` in `connectors/mbta.json` |
 | `DISTANCE_THRESHOLD_METERS` | 100 | ~5-8 bus-lengths; set from notebook 04 sensitivity sweep |
 | `MIN_CONSECUTIVE_OBSERVATIONS` | 2 | 30 seconds of sustained proximity |
 | `MAX_DEVIATION_SECONDS` | 1,800 (30 min) | Ghost-shift filter; 99.6% of real deviations fall within ±15 min |
+| `RELOAD_RETRY_SECONDS` | 600 | Wait after a failed timetable reload; each try parses the whole bundle |
 | `TRACKER_RETENTION_SECONDS` | 600 | 10× window; bounds memory growth |
 | `GTFS_REFRESH_INTERVAL_SECONDS` | 86,400 (24h) | Matches MBTA's typical schedule update cadence |

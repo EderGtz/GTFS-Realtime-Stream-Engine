@@ -43,6 +43,7 @@ from pathlib import Path
 
 from alerting import DataQualityAlerter, HealthcheckNotifier
 from config import AppConfig
+from connector import load_connector
 from consumer import AnalyticsConsumer, WindowResult, download_and_extract_gtfs
 from db.pg_schema import HourlyStats
 from db.pg_writer import HourlyAccumulator, PgWriter
@@ -77,12 +78,13 @@ def main() -> None:
 
     try:
         config = AppConfig.from_env()
-    except RuntimeError as e:
+        feed = load_connector(config.connectors_dir, config.agency_id)
+    except (RuntimeError, ValueError) as e:
         logger.critical(e)
         sys.exit(1)
 
     logger.info("Checking for GTFS-static updates on startup...")
-    download_and_extract_gtfs()
+    download_and_extract_gtfs(url=feed.static_url)
 
     writer = MetricsWriter(mongo_uri=config.mongo_uri)
     pg_writer = PgWriter(dsn=config.pg_dsn)
@@ -205,6 +207,7 @@ def main() -> None:
     consumer = AnalyticsConsumer(
         kafka_config=kafka_config,
         topic=config.kafka_topic,
+        feed=feed,
         on_window_result=on_window_result,
         retry_base_seconds=config.mongo_retry_base_seconds,
         retry_max_seconds=config.mongo_retry_max_seconds,

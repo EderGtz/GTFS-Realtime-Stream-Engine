@@ -1,13 +1,16 @@
 import json
 import time
+from dataclasses import replace
 from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
+from feeds import MBTA_FEED
 
 from consumer import (
     MAX_PENDING_WINDOWS,
+    RELOAD_RETRY_SECONDS,
     AnalyticsConsumer,
     PingWindowBuffer,
     WindowResult,
@@ -186,7 +189,7 @@ class TestDeviationResultTracker:
 class TestPingWindowBuffer:
     def test_buffer_overlap_retention(self):
         """Verify the buffer flushes correctly and retains the specified overlap."""
-        buffer = PingWindowBuffer(overlap_seconds=30)
+        buffer = PingWindowBuffer("America/New_York", overlap_seconds=30)
 
         # Add 5 pings, spaced by 15 seconds, using Timedelta to avoid time string overflow
         base_time = ets("2026-08-18 10:00:00")
@@ -221,7 +224,10 @@ class TestAnalyticsConsumer:
         sink = MagicMock()
 
         consumer = AnalyticsConsumer(
-            kafka_config={"group.id": "test"}, topic="test", on_window_result=sink
+            feed=MBTA_FEED,
+            kafka_config={"group.id": "test"},
+            topic="test",
+            on_window_result=sink,
         )
 
         # Force bunching to crash
@@ -232,7 +238,7 @@ class TestAnalyticsConsumer:
             [
                 {
                     "stop_id": "1",
-                    "timestamp_eastern": ets("2026-08-18 10:00:00"),
+                    "timestamp_local": ets("2026-08-18 10:00:00"),
                     "current_status": "STOPPED_AT",
                 }
             ]
@@ -258,7 +264,10 @@ class TestAnalyticsConsumer:
     ):
         sink = MagicMock()
         consumer = AnalyticsConsumer(
-            kafka_config={"group.id": "test"}, topic="test", on_window_result=sink
+            feed=MBTA_FEED,
+            kafka_config={"group.id": "test"},
+            topic="test",
+            on_window_result=sink,
         )
 
         mock_arr.side_effect = Exception("Deviation Engine Failure")
@@ -267,7 +276,7 @@ class TestAnalyticsConsumer:
         )  # empty close_pairs -> detect_bunching_events returns []
 
         df = pd.DataFrame(
-            [{"stop_id": "1", "timestamp_eastern": ets("2026-08-18 10:00:00")}]
+            [{"stop_id": "1", "timestamp_local": ets("2026-08-18 10:00:00")}]
         )
         consumer._process_window(df)
 
@@ -280,7 +289,10 @@ class TestAnalyticsConsumer:
         sink = MagicMock()
         with patch("consumer.GtfsStaticData"):
             consumer = AnalyticsConsumer(
-                kafka_config={"group.id": "test"}, topic="test", on_window_result=sink
+                feed=MBTA_FEED,
+                kafka_config={"group.id": "test"},
+                topic="test",
+                on_window_result=sink,
             )
 
         consumer._process_window(pd.DataFrame())
@@ -297,7 +309,10 @@ class TestAnalyticsConsumer:
 
         sink = MagicMock()
         consumer = AnalyticsConsumer(
-            kafka_config={"group.id": "test"}, topic="test", on_window_result=sink
+            feed=MBTA_FEED,
+            kafka_config={"group.id": "test"},
+            topic="test",
+            on_window_result=sink,
         )
         mock_pairs.return_value = pd.DataFrame()
 
@@ -327,7 +342,7 @@ class TestAnalyticsConsumer:
             [
                 {
                     "stop_id": "1",
-                    "timestamp_eastern": ets("2026-08-18 10:00:00"),
+                    "timestamp_local": ets("2026-08-18 10:00:00"),
                     "current_status": "STOPPED_AT",
                 }
             ]
@@ -347,7 +362,10 @@ class TestAnalyticsConsumer:
     ):
         sink = MagicMock()
         consumer = AnalyticsConsumer(
-            kafka_config={"group.id": "test"}, topic="test", on_window_result=sink
+            feed=MBTA_FEED,
+            kafka_config={"group.id": "test"},
+            topic="test",
+            on_window_result=sink,
         )
         mock_pairs.return_value = (pd.DataFrame(), pd.DataFrame())
 
@@ -355,12 +373,12 @@ class TestAnalyticsConsumer:
             [
                 {
                     "stop_id": "1",
-                    "timestamp_eastern": ets("2026-08-18 10:00:00"),
+                    "timestamp_local": ets("2026-08-18 10:00:00"),
                     "current_status": "STOPPED_AT",
                 },
                 {
                     "stop_id": None,
-                    "timestamp_eastern": ets("2026-08-18 10:00:15"),
+                    "timestamp_local": ets("2026-08-18 10:00:15"),
                     "current_status": "IN_TRANSIT_TO",
                 },
             ]
@@ -386,7 +404,10 @@ class TestAnalyticsConsumer:
     ):
         sink = MagicMock()
         consumer = AnalyticsConsumer(
-            kafka_config={"group.id": "test"}, topic="test", on_window_result=sink
+            feed=MBTA_FEED,
+            kafka_config={"group.id": "test"},
+            topic="test",
+            on_window_result=sink,
         )
 
         fake_event = BunchingEvent(
@@ -407,7 +428,7 @@ class TestAnalyticsConsumer:
             [
                 {
                     "stop_id": "1",
-                    "timestamp_eastern": ets("2026-08-18 10:00:00"),
+                    "timestamp_local": ets("2026-08-18 10:00:00"),
                     "current_status": "STOPPED_AT",
                 }
             ]
@@ -452,12 +473,13 @@ class TestAnalyticsConsumer:
 
         self._write_minimal_gtfs(tmp_path)
         state = {"date": date(2026, 11, 2)}
-        monkeypatch.setattr(loader_mod, "_agency_today", lambda now=None: state["date"])
+        monkeypatch.setattr(loader_mod, "_agency_today", lambda *_: state["date"])
         download_spy = MagicMock()
         monkeypatch.setattr("consumer.download_and_extract_gtfs", download_spy)
 
         sink = MagicMock()
         consumer = AnalyticsConsumer(
+            feed=MBTA_FEED,
             kafka_config={"group.id": "test"},
             topic="test",
             on_window_result=sink,
@@ -480,14 +502,13 @@ class TestAnalyticsConsumer:
         import gtfs_static.loader as loader_mod
 
         self._write_minimal_gtfs(tmp_path)
-        monkeypatch.setattr(
-            loader_mod, "_agency_today", lambda now=None: date(2026, 11, 2)
-        )
+        monkeypatch.setattr(loader_mod, "_agency_today", lambda *_: date(2026, 11, 2))
         download_spy = MagicMock()
         monkeypatch.setattr("consumer.download_and_extract_gtfs", download_spy)
 
         sink = MagicMock()
         consumer = AnalyticsConsumer(
+            feed=MBTA_FEED,
             kafka_config={"group.id": "test"},
             topic="test",
             on_window_result=sink,
@@ -515,6 +536,7 @@ class TestLocationEnrichment:
             MockGtfs.return_value.stops_lookup = stops_lookup
             MockGtfs.return_value.direction_lookup = {}
             consumer = AnalyticsConsumer(
+                feed=MBTA_FEED,
                 kafka_config={"group.id": "test"},
                 topic="test",
                 on_window_result=sink,
@@ -717,6 +739,7 @@ class TestRouteNameEnrichment:
             MockGtfs.return_value.trip_route_lookup = trip_route_lookup
             MockGtfs.return_value.routes_lookup = routes_lookup
             consumer = AnalyticsConsumer(
+                feed=MBTA_FEED,
                 kafka_config={"group.id": "test"},
                 topic="test",
                 on_window_result=sink,
@@ -833,6 +856,7 @@ class TestCommitGating:
 
     VALID_PING = json.dumps(
         {
+            "agency_id": "mbta",
             "vehicle_id": "v1",
             "trip_id": "t1",
             "route_id": "R1",
@@ -876,6 +900,7 @@ class TestCommitGating:
             }
         )
         consumer = AnalyticsConsumer(
+            feed=MBTA_FEED,
             kafka_config={"group.id": "test"},
             topic="test",
             on_window_result=sink,
@@ -912,6 +937,7 @@ class TestCommitGating:
             }
         )
         consumer = AnalyticsConsumer(
+            feed=MBTA_FEED,
             kafka_config={"group.id": "test"},
             topic="test",
             on_window_result=sink,
@@ -935,6 +961,7 @@ class TestCommitGating:
 
         sink = MagicMock()
         consumer = AnalyticsConsumer(
+            feed=MBTA_FEED,
             kafka_config={"group.id": "test"},
             topic="test",
             on_window_result=sink,
@@ -963,6 +990,7 @@ class TestCommitGating:
         msg2 = self._make_kafka_message(
             json.dumps(
                 {
+                    "agency_id": "mbta",
                     "vehicle_id": "v2",
                     "trip_id": "t2",
                     "route_id": "R1",
@@ -991,6 +1019,7 @@ class TestCommitGating:
             ]
         )
         consumer = AnalyticsConsumer(
+            feed=MBTA_FEED,
             kafka_config={"group.id": "test"},
             topic="test",
             on_window_result=sink,
@@ -1011,6 +1040,7 @@ class TestCommitGating:
         mock_kafka.poll.side_effect = KeyboardInterrupt
 
         consumer = AnalyticsConsumer(
+            feed=MBTA_FEED,
             kafka_config={"group.id": "test"},
             topic="test",
             on_window_result=MagicMock(),
@@ -1029,6 +1059,7 @@ class TestPersistBackoff:
 
     VALID_PING = json.dumps(
         {
+            "agency_id": "mbta",
             "vehicle_id": "v1",
             "trip_id": "t1",
             "route_id": "R1",
@@ -1051,6 +1082,7 @@ class TestPersistBackoff:
     @patch("consumer.Consumer")
     def test_backoff_state_starts_clean(self, MockKafka, MockGtfs):
         consumer = AnalyticsConsumer(
+            feed=MBTA_FEED,
             kafka_config={"group.id": "test"},
             topic="test",
             on_window_result=MagicMock(),
@@ -1064,6 +1096,7 @@ class TestPersistBackoff:
     def test_enter_backoff_increases_delay(self, MockKafka, MockGtfs):
         """Each consecutive failure should roughly double the base delay."""
         consumer = AnalyticsConsumer(
+            feed=MBTA_FEED,
             kafka_config={"group.id": "test"},
             topic="test",
             on_window_result=MagicMock(),
@@ -1094,6 +1127,7 @@ class TestPersistBackoff:
     @patch("consumer.Consumer")
     def test_backoff_capped_at_max(self, MockKafka, MockGtfs):
         consumer = AnalyticsConsumer(
+            feed=MBTA_FEED,
             kafka_config={"group.id": "test"},
             topic="test",
             on_window_result=MagicMock(),
@@ -1114,6 +1148,7 @@ class TestPersistBackoff:
     @patch("consumer.Consumer")
     def test_reset_backoff_clears_state(self, MockKafka, MockGtfs):
         consumer = AnalyticsConsumer(
+            feed=MBTA_FEED,
             kafka_config={"group.id": "test"},
             topic="test",
             on_window_result=MagicMock(),
@@ -1156,6 +1191,7 @@ class TestPersistBackoff:
             }
         )
         consumer = AnalyticsConsumer(
+            feed=MBTA_FEED,
             kafka_config={"group.id": "test"},
             topic="test",
             on_window_result=sink,
@@ -1198,6 +1234,7 @@ class TestPersistBackoff:
 
         sink = MagicMock(side_effect=[fail_result, ok_result, ok_result])
         consumer = AnalyticsConsumer(
+            feed=MBTA_FEED,
             kafka_config={"group.id": "test"},
             topic="test",
             on_window_result=sink,
@@ -1242,6 +1279,7 @@ class TestPersistBackoff:
 
         sink = MagicMock(side_effect=[fail_result, ok_result, ok_result, ok_result])
         consumer = AnalyticsConsumer(
+            feed=MBTA_FEED,
             kafka_config={"group.id": "test"},
             topic="test",
             on_window_result=sink,
@@ -1299,6 +1337,7 @@ class TestPersistBackoff:
 
         sink = MagicMock(return_value=fail_result)
         consumer = AnalyticsConsumer(
+            feed=MBTA_FEED,
             kafka_config={"group.id": "test"},
             topic="test",
             on_window_result=sink,
@@ -1321,7 +1360,9 @@ class TestPersistBackoff:
     def test_pending_queue_is_bounded(self, MockKafka, MockGtfs):
         """A long outage must not grow memory without limit: past
         MAX_PENDING_WINDOWS the oldest window is dropped."""
-        consumer = AnalyticsConsumer(kafka_config={"group.id": "test"}, topic="test")
+        consumer = AnalyticsConsumer(
+            feed=MBTA_FEED, kafka_config={"group.id": "test"}, topic="test"
+        )
 
         for i in range(MAX_PENDING_WINDOWS + 2):
             consumer._queue_pending(
@@ -1357,7 +1398,10 @@ class TestWindowObservability:
     ):
         sink = MagicMock()
         consumer = AnalyticsConsumer(
-            kafka_config={"group.id": "test"}, topic="test", on_window_result=sink
+            feed=MBTA_FEED,
+            kafka_config={"group.id": "test"},
+            topic="test",
+            on_window_result=sink,
         )
         consumer.static_data.stop_times_lookup = self._lookup()
         consumer.static_data.loaded_at = datetime(2026, 11, 5, 12, 0, tzinfo=UTC)
@@ -1371,7 +1415,7 @@ class TestWindowObservability:
                 "current_stop_sequence": [3, 1],
                 "stop_id": ["70001", "70001"],
                 "timestamp": ["2026-11-05T12:00:00Z", "2026-11-05T12:00:30Z"],
-                "timestamp_eastern": [
+                "timestamp_local": [
                     ets("2026-11-05 07:00:00"),
                     ets("2026-11-05 07:00:30"),
                 ],
@@ -1404,7 +1448,10 @@ class TestWindowObservability:
         here: 5 s late is kept, 45 min late is rejected."""
         sink = MagicMock()
         consumer = AnalyticsConsumer(
-            kafka_config={"group.id": "test"}, topic="test", on_window_result=sink
+            feed=MBTA_FEED,
+            kafka_config={"group.id": "test"},
+            topic="test",
+            on_window_result=sink,
         )
         consumer.static_data.stop_times_lookup = self._lookup()
         mock_pairs.return_value = (pd.DataFrame(), pd.DataFrame())
@@ -1427,7 +1474,7 @@ class TestWindowObservability:
                 "trip_id": ["t1"],
                 "current_stop_sequence": [3],
                 "stop_id": ["70001"],
-                "timestamp_eastern": [ets("2026-11-05 08:00:05")],
+                "timestamp_local": [ets("2026-11-05 08:00:05")],
                 "current_status": ["STOPPED_AT"],
             }
         )
@@ -1439,7 +1486,9 @@ class TestWindowObservability:
 
     @patch("consumer.GtfsStaticData")
     def test_kafka_lag_sums_positions_across_partitions(self, MockGtfs):
-        consumer = AnalyticsConsumer(kafka_config={"group.id": "test"}, topic="test")
+        consumer = AnalyticsConsumer(
+            feed=MBTA_FEED, kafka_config={"group.id": "test"}, topic="test"
+        )
         fake_kafka = MagicMock()
         consumer.consumer = fake_kafka
         fake_kafka.assignment.return_value = [MagicMock(), MagicMock()]
@@ -1453,7 +1502,9 @@ class TestWindowObservability:
 
     @patch("consumer.GtfsStaticData")
     def test_kafka_lag_is_none_without_assignment_or_on_error(self, MockGtfs):
-        consumer = AnalyticsConsumer(kafka_config={"group.id": "test"}, topic="test")
+        consumer = AnalyticsConsumer(
+            feed=MBTA_FEED, kafka_config={"group.id": "test"}, topic="test"
+        )
         fake_kafka = MagicMock()
         consumer.consumer = fake_kafka
 
@@ -1469,3 +1520,144 @@ class TestWindowObservability:
 
         df_missing = pd.DataFrame({"trip_id": ["t1"]})
         assert _window_last_message_at(df_missing) is None
+
+
+class TestAgencyIsolation:
+    """The topic carries every agency and their ids overlap."""
+
+    @staticmethod
+    def _ping(agency_id: object, **overrides) -> dict:
+        return {
+            "agency_id": agency_id,
+            "vehicle_id": "1001",
+            "trip_id": "t1",
+            "route_id": "1",
+            "stop_id": "s1",
+            "current_stop_sequence": 1,
+            "current_status": "STOPPED_AT",
+            "timestamp": "2026-08-18T14:00:00Z",
+        } | overrides
+
+    @staticmethod
+    def _message(payload: bytes) -> MagicMock:
+        msg = MagicMock()
+        msg.error.return_value = None
+        msg.value.return_value = payload
+        return msg
+
+    def _run(self, MockKafka, payloads: list[bytes]) -> MagicMock:
+        MockKafka.return_value.poll.side_effect = [
+            *(self._message(p) for p in payloads),
+            KeyboardInterrupt,
+        ]
+        sink = MagicMock(return_value={"success": True})
+        consumer = AnalyticsConsumer(
+            feed=MBTA_FEED,
+            kafka_config={"group.id": "test"},
+            topic="test",
+            on_window_result=sink,
+            window_seconds=0,  # flush every iteration
+        )
+        with pytest.raises(KeyboardInterrupt):
+            consumer.run()
+        return sink
+
+    @patch("consumer.GtfsStaticData")
+    @patch("consumer.Consumer")
+    def test_another_agency_with_the_same_ids_is_ignored(self, MockKafka, MockGtfs):
+        foreign = json.dumps(self._ping("metrobus-cdmx")).encode()
+        own = json.dumps(self._ping("mbta")).encode()
+
+        sink = self._run(MockKafka, [foreign, own, foreign])
+
+        assert [call.args[0].total_records for call in sink.call_args_list] == [1, 1]
+
+    @patch("consumer.GtfsStaticData")
+    @patch("consumer.Consumer")
+    @pytest.mark.parametrize("agency_id", ["smoke", "MBTA", "", None, ["mbta"], 1])
+    def test_pings_without_the_exact_agency_id_are_ignored(
+        self, MockKafka, MockGtfs, agency_id
+    ):
+        sink = self._run(MockKafka, [json.dumps(self._ping(agency_id)).encode()])
+
+        sink.assert_not_called()
+
+    @patch("consumer.GtfsStaticData")
+    @patch("consumer.Consumer")
+    @pytest.mark.parametrize("payload", [b"not json", b"\xff", b"[]", b'"mbta"', b"1"])
+    def test_a_malformed_message_does_not_stop_the_consumer(
+        self, MockKafka, MockGtfs, payload
+    ):
+        own = json.dumps(self._ping("mbta")).encode()
+
+        sink = self._run(MockKafka, [payload, own])
+
+        sink.assert_called_once()
+
+
+class TestFeedCadence:
+    @patch("consumer.GtfsStaticData")
+    @patch("consumer.Consumer")
+    def test_finds_a_pair_in_a_feed_that_updates_every_minute(
+        self, MockKafka, MockGtfs
+    ):
+        """Two close observations 60 s apart land in different windows, so the
+        overlap, the buckets and the persistence rule must all follow the feed."""
+        static = MockGtfs.return_value
+        static.direction_lookup = {"t1": 0, "t2": 0}
+        static.trip_terminal_lookup = {}
+        static.stop_times_lookup = {}
+        sink = MagicMock(return_value={"success": True})
+        consumer = AnalyticsConsumer(
+            feed=replace(MBTA_FEED, poll_seconds=60),
+            kafka_config={"group.id": "test"},
+            topic="test",
+            on_window_result=sink,
+        )
+
+        found = []
+        for minute in range(3):
+            for vehicle, trip in (("A", "t1"), ("B", "t2")):
+                consumer.buffer.add(
+                    {
+                        "vehicle_id": vehicle,
+                        "trip_id": trip,
+                        "route_id": "1",
+                        "location": {"type": "Point", "coordinates": [-71.0, 42.0]},
+                        "timestamp": f"2026-08-18T14:0{minute}:00Z",
+                        "stop_id": None,
+                        "current_stop_sequence": None,
+                        "current_status": "IN_TRANSIT_TO",
+                    }
+                )
+            consumer._process_window(consumer.buffer.flush())
+            found.append(
+                [action for action, _ in sink.call_args.args[0].bunching_actions]
+            )
+
+        assert found == [[], ["new"], ["update"]]
+
+
+class TestReloadRetry:
+    @patch("consumer.GtfsStaticData")
+    @patch("consumer.Consumer")
+    def test_waits_after_a_failed_date_reload(self, MockKafka, MockGtfs, monkeypatch):
+        """The check runs on every loop iteration; without a wait, a bad bundle
+        would be parsed again every second."""
+        clock = {"now": time.time()}
+        monkeypatch.setattr("consumer.time.time", lambda: clock["now"])
+        static = MockGtfs.return_value
+        consumer = AnalyticsConsumer(
+            feed=MBTA_FEED, kafka_config={"group.id": "test"}, topic="test"
+        )
+        static.load.reset_mock()
+        static.service_date_stale.return_value = True
+        static.load.side_effect = ValueError("bad bundle")
+
+        for _ in range(5):
+            consumer._maybe_refresh_gtfs_static()
+        assert static.load.call_count == 1
+
+        clock["now"] += RELOAD_RETRY_SECONDS
+        consumer._maybe_refresh_gtfs_static()
+        assert static.load.call_count == 2

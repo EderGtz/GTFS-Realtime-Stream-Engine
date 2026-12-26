@@ -1,0 +1,17 @@
+{
+  "id": "mbta",
+  "name": "MBTA",
+  "enabled": true,
+  "timezone": "America/New_York",
+  "realtime": {
+    "vehiclePositionsUrl": "https://cdn.mbta.com/realtime/VehiclePositions.pb",
+    "pollSeconds": 15,
+    "timeoutSeconds": 10,
+    "maxPositionAgeSeconds": 300
+  },
+  "static": {
+    "url": "https://cdn.mbta.com/MBTA_GTFS.zip"
+  },
+  "auth": { "type": "none" },
+  "heartbeatEnv": "HEALTHCHECKS_PING_URL"
+}

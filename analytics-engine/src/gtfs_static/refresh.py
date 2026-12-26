@@ -1,7 +1,7 @@
 """
 GTFS static data refresh.
 
-Downloads the latest GTFS-static ZIP from MBTA when the remote bundle has
+Downloads the latest GTFS-static ZIP of a feed when the remote bundle has
 changed (ETag-based conditional fetch, falling back to Last-Modified), extracts
 it into a staging directory, validates it, and swaps it into place. The loader's
 reload_if_changed() then picks up the new files.
@@ -26,8 +26,6 @@ from utils.logger import get_logger
 
 logger = get_logger("analytics-engine.gtfs_refresh")
 
-MBTA_GTFS_URL = "https://cdn.mbta.com/MBTA_GTFS.zip"
-
 # Same directory the loader reads from — keep them in sync.
 _DEFAULT_GTFS_DIR = Path(__file__).resolve().parents[2] / "data" / "MBTA_GTFS"
 
@@ -38,9 +36,11 @@ _REQUIRED_FILES = ("stops.txt", "trips.txt", "stop_times.txt", "routes.txt")
 
 def download_and_extract_gtfs(
     target_dir: Path | str = _DEFAULT_GTFS_DIR,
+    *,
+    url: str,
 ) -> bool:
     """
-    Downloads the GTFS static ZIP from MBTA if it has been updated,
+    Downloads the GTFS static ZIP from `url` if it has been updated,
     and swaps it into the target directory.
 
     Returns:
@@ -68,7 +68,7 @@ def download_and_extract_gtfs(
         shutil.move(str(old_path), str(target_path))
 
     try:
-        remote_etag, remote_last_modified = _fetch_validators()
+        remote_etag, remote_last_modified = _fetch_validators(url)
         if _bundle_is_current(target_path, remote_etag, remote_last_modified):
             logger.info("GTFS static data is up to date (validator match).")
             return False
@@ -81,9 +81,9 @@ def download_and_extract_gtfs(
             staging = Path(staging_name)
             contents = staging / "contents"
             contents.mkdir()
-            zip_path = staging / "MBTA_GTFS.zip"
+            zip_path = staging / "gtfs.zip"
 
-            with requests.get(MBTA_GTFS_URL, stream=True, timeout=60) as r:
+            with requests.get(url, stream=True, timeout=60) as r:
                 r.raise_for_status()
                 with open(zip_path, "wb") as f:
                     f.writelines(r.iter_content(chunk_size=8192))
@@ -121,10 +121,10 @@ def download_and_extract_gtfs(
         return False
 
 
-def _fetch_validators() -> tuple[str | None, str | None]:
+def _fetch_validators(url: str) -> tuple[str | None, str | None]:
     """Return the remote change validators: (ETag, Last-Modified), either may
     be None when the server doesn't send the header."""
-    head_resp = requests.head(MBTA_GTFS_URL, timeout=10)
+    head_resp = requests.head(url, timeout=10)
     head_resp.raise_for_status()
     etag = head_resp.headers.get("etag", "").strip('"') or None
     last_modified = head_resp.headers.get("last-modified", "").strip() or None

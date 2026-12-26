@@ -22,6 +22,7 @@ from typing import cast
 import pandas as pd
 import pytest
 from confluent_kafka import Consumer, Producer
+from feeds import MBTA_FEED
 from testcontainers.community.kafka import KafkaContainer
 from testcontainers.community.mongodb import MongoDbContainer
 
@@ -33,7 +34,7 @@ from metrics.bunching import (
     BunchingEvent,
     displacement_meters,
 )
-from metrics.schedule_deviation import DeviationResult, to_eastern
+from metrics.schedule_deviation import DeviationResult, to_agency_time
 
 # Only run when Docker is available; skip in environments without it.
 pytestmark = pytest.mark.skipif(
@@ -101,7 +102,7 @@ class TestKafkaRoundtrip:
             "route_id": "R1",
             "lat": 42.3954,
             "lon": -71.1425,
-            "timestamp_eastern": "2026-09-14 10:00:00",
+            "timestamp_local": "2026-09-14 10:00:00",
         }
         producer.produce(topic, json.dumps(payload).encode("utf-8"))
         producer.flush(timeout=10)
@@ -448,7 +449,7 @@ class TestEndToEndPipeline:
         # 1. Load the real feed fixture and pick a deterministic scheduled stop
         #    to build the pings around.
         feed_dir = gtfs_fixture("mbta-2019-07-25")
-        static = GtfsStaticData(feed_dir)
+        static = GtfsStaticData(feed_dir, timezone="America/New_York")
         static.load()
 
         trip_id, stop_sequence, scheduled, stop_info, route_id = _pick_scheduled_stop(
@@ -461,7 +462,9 @@ class TestEndToEndPipeline:
         # Two vehicles report the same trip at the same stop: two vehicles on
         # top of each other is exactly what bunching detection looks for, and
         # both generate an arrival deviation at the same scheduled stop.
-        midnight = to_eastern(pd.Timestamp.now(tz="UTC")).normalize()
+        midnight = to_agency_time(
+            pd.Timestamp.now(tz="UTC"), "America/New_York"
+        ).normalize()
         scheduled_dt = cast(
             pd.Timestamp, midnight + pd.Timedelta(seconds=arrival_seconds)
         )
@@ -534,6 +537,7 @@ class TestEndToEndPipeline:
             return writer.persist_window(result)
 
         consumer = AnalyticsConsumer(
+            feed=MBTA_FEED,
             kafka_config={
                 "bootstrap.servers": bootstrap_servers,
                 "group.id": "integration-e2e-consumer",
@@ -548,8 +552,8 @@ class TestEndToEndPipeline:
             consumer.buffer.add(ping)
 
         pings_df = consumer.buffer.flush()
-        # buffer.flush() creates timestamp_eastern from the `timestamp` field
-        # via to_eastern(), so no manual conversion is needed here.
+        # buffer.flush() creates timestamp_local from the `timestamp` field
+        # via to_agency_time(), so no manual conversion is needed here.
 
         result = consumer._process_window(pings_df)
 
