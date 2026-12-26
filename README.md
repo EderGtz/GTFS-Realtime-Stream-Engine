@@ -1,12 +1,13 @@
 # GTFS Realtime Stream Engine
 
-> **Status: complete (closed 2026-11-24).** This project is finished and kept
-> online as a live demo; no further development is planned.
+> **Status: live, with two feeds.** The MBTA pipeline was completed and closed on
+> 2026-11-24. Work resumed in December 2026 to support more agencies, and a
+> second feed, Metrobús (Mexico City), is now online.
 >
 > - **Built the full event-driven pipeline, end to end:** raw GTFS-Realtime
 >   ingestion → Kafka → Python analytics (schedule deviation + bunching) →
 >   MongoDB/PostgreSQL → Express API + Leaflet map. Six layers, all custom code.
-> - **Ran 60 days in production** (2026-09-25 → 2026-11-24) on a single
+> - **Ran 60 days in production before the first close** (2026-09-25 → 2026-11-24) on a single
 >   small VPS with nobody watching it: ~2.7M vehicle pings/day,
 >   ≈160M processed in total, and the last hands-on fix was 2026-11-13 —
 >   the final 11 days ran untouched.
@@ -20,7 +21,8 @@
 >   for the full history and [`docs/retrospective.md`](docs/retrospective.md)
 >   for the write-up.
 >
-> The demo stays reachable at http://157.90.113.98:3000/map while the server runs.
+> Demo: http://157.90.113.98:3000/map (MBTA) and
+> http://157.90.113.98:3000/map/metrobus-cdmx (Metrobús).
 
 An event-driven pipeline that ingests, processes, and analyzes public transit telemetry. Deployed and running live at `http://157.90.113.98:3000/map`.
 
@@ -31,6 +33,8 @@ An event-driven pipeline that ingests, processes, and analyzes public transit te
 Many transit dashboard projects consume a pre-processed status API provided by the transit agency and render it directly, which gets working software in front of users quickly. This project takes a different path: it ingests **raw binary GTFS-Realtime feeds** (the Protobuf format transit agencies publish), decouples ingestion from processing with **Kafka**, and computes its own delay and bunching metrics. The goal is to demonstrate the full event-driven pipeline: ingestion, streaming, analytics, serving; rather than the visualization layer.
 
 The pipeline itself is the core product. It runs continuously against live MBTA data and produces real metrics. A Leaflet map served from the same Express server shows the data in context, and a `curl`/terminal demo proves the API works. The data refreshes every ~30 seconds.
+
+**Two kinds of feed.** Each file in `connectors/` describes one feed, and its `delivery` decides how it is handled. The MBTA is a `pipeline` feed: it goes through every layer below. Metrobús is a `snapshot` feed: the poller keeps only its latest state in MongoDB for a live map, without Kafka, analytics or archive. Its feed has no trip ids, so delays against the timetable cannot be computed the same way. The plan is in [`docs/mexico-connector-plan.md`](docs/mexico-connector-plan.md).
 
 ## Live Deployment
 
@@ -44,6 +48,8 @@ The full stack runs on a single small VPS as eight Docker Compose containers —
 For the full deployment runbook, see `docs/phase6-deployment-guide.md`.
 
 ## Architecture Overview
+
+This is the path of a `pipeline` feed, today the MBTA:
 
 ```
                         [ MBTA GTFS-Realtime Feed ]
@@ -131,9 +137,10 @@ see [`docs/archive-consumer.md`](docs/archive-consumer.md):
 layer is upsert-heavy and geospatial — MongoDB's 2dsphere indexes serve the map
 and `GET /v1/status/live`. History is relational — "average delay per hour over
 7 days" is SQL's home turf. The analytics engine therefore writes both: MongoDB
-first (live state, offset-commit gated), and PostgreSQL through a buffered
-retry path that degrades independently — a Postgres outage never stalls or
-kills the consumer.
+first (live state, offset-commit gated), and PostgreSQL through a
+retry path of its own that degrades independently — a Postgres outage does not stop a
+consumer that is already running. Starting is different: the engine needs
+Postgres to start, and exits after a few failed attempts until Docker restarts it.
 
 ## Build Phases
 
@@ -195,32 +202,40 @@ These are deliberate, documented tradeoffs. Detailed explanations are in [`docs/
 
 ### Local — Infrastructure in Docker, Services in Terminal
 
-This setup runs only Kafka and MongoDB as Docker containers, and the four application services (ingestion, API, analytics, archive) as separate terminal processes. It's the best option for debugging: you get live logs in each terminal, can attach a debugger to any service, and restart a single service without waiting for a Docker build.
+This setup runs only Kafka, MongoDB and PostgreSQL as Docker containers, and the four application services (ingestion, API, analytics, archive) as separate terminal processes. It's the best option for debugging: you get live logs in each terminal, can attach a debugger to any service, and restart a single service without waiting for a Docker build.
 
-**Prerequisites:** Node.js 20+, Python 3.12+, [uv](https://docs.astral.sh/uv/), Docker.
+**Prerequisites:** Node.js 20+, Python 3.12+, [uv](https://docs.astral.sh/uv/), Go 1.27+, Docker.
 
-**1. Start infrastructure:**
-
-```bash
-docker compose up -d mongodb kafka
-```
-
-**2. Create `.env` files** (one per service, copied from the `.env.example`
-files already in the repo):
+**1. Create `.env` files** (one for Docker Compose and one per service, copied
+from the `.env.example` files already in the repo):
 
 ```bash
+cp .env.example .env
 cp ingestion-service/.env.example ingestion-service/.env
 cp analytics-engine/.env.example analytics-engine/.env
 cp archive-consumer/.env.example archive-consumer/.env
 ```
 
-These files point to `localhost` because the Docker Compose ports are
-mapped to `127.0.0.1` (MongoDB on 27017, Kafka on 9092).
+Change `POSTGRES_PASSWORD` in the root file and put the same password in the
+`PG_DSN` of `ingestion-service/.env` and `analytics-engine/.env`.
+
+The service files point to `localhost` because the Docker Compose ports are
+mapped to `127.0.0.1` (MongoDB on 27017, Kafka on 9092, PostgreSQL on 5432).
+The root file uses the container names, since only Compose reads it.
+
+Metrobús needs its own credentials (`METROBUS_USER`, `METROBUS_PASSWORD`).
+Without them only that feed fails; the MBTA needs none.
+
+**2. Start infrastructure:**
+
+```bash
+docker compose up -d --wait mongodb kafka postgres
+```
 
 **3. Install dependencies:**
 
 ```bash
-cd ingestion-service && npm install && cd ..
+cd ingestion-service && npm ci && npm run generate:types && cd ..
 cd analytics-engine && uv sync && cd ..
 ```
 
@@ -233,7 +248,7 @@ cd ingestion-service && npm run dev
 # Terminal 2 — API (serves /v1/status/live and /map)
 cd ingestion-service && npm run start:api
 
-# Terminal 3 — Analytics (consumes Kafka, computes metrics, writes to MongoDB)
+# Terminal 3 — Analytics (consumes Kafka, computes metrics, writes to MongoDB and PostgreSQL)
 cd analytics-engine && uv run python src/main.py
 
 # Terminal 4 — Archive (appends raw messages to data/archive/)
@@ -257,6 +272,8 @@ and reload the browser.
 If you just want to see the full stack running without touching terminals:
 
 ```bash
+cp .env.example .env     # then change POSTGRES_PASSWORD
+mkdir -p data/archive && sudo chown 10001:10001 data/archive   # user of the archive containers
 docker compose up -d
 ```
 
@@ -281,6 +298,7 @@ How it works, manual rollback and key rotation: [Section 6 of the runbook](docs/
 ```
 GTFS-Realtime-Stream-Engine/
 ├── docker-compose.yml            # All eight containers: Kafka, MongoDB, PostgreSQL + five app services
+├── .env.example                  # Variables docker-compose.yml reads (copy to .env)
 ├── README.md
 ├── LICENSE                       # MIT
 │
@@ -300,7 +318,7 @@ GTFS-Realtime-Stream-Engine/
 │   │   ├── config.ts               # Environment-based configuration
 │   │   ├── proto/                    # GTFS-Realtime Protobuf specification
 │   │   ├── ingestion/                # Poller, decoder, validator, Kafka producer
-│   │   ├── fleet/                    # Live map of feeds that keep only their latest state
+│   │   ├── fleet/                    # Live map of feeds that keep only their latest state, headways, route lines
 │   │   ├── db/                       # MongoDB read connection (Phase 4)
 │   │   ├── api/                      # Express API: server, routes, middleware (Phase 4)
 │   │   ├── public/                   # Served statics: map.html, map.css (design tokens), fonts + built dist/
@@ -368,7 +386,7 @@ GTFS-Realtime-Stream-Engine/
 
 **Why two services and not one:** ingestion (TypeScript, I/O-bound polling) and analytics (Python, pandas/data-shape work) are genuinely different workloads decoupled by Kafka. `ingestion-service` also owns the serving API and the Leaflet map since it's the same runtime that already talks to MongoDB and Express.
 
-**Why no `adapters/` directory:** one feed, done well, is the point. If a second agency is ever added, `ingestion/poller.ts` and `decoder.ts` are the two files that would need an interface extracted — not before there's a second real implementation to justify it.
+**Why no `adapters/` directory:** a feed is one JSON file in `connectors/`, not a class. Both agencies publish GTFS and GTFS-Realtime, so what differs between them (URLs, login, timezone, how the data is delivered) fits in settings that the same poller and decoder read.
 
 ## Documentation
 
@@ -380,7 +398,7 @@ GTFS-Realtime-Stream-Engine/
 | [`docs/analyticsEngineProcessingCycle.md`](docs/analyticsEngineProcessingCycle.md) | Explains how the analytics engine's consumer loop works — time-windowed batching, overlap strategy, commit gating, and the lifecycle of a processing window. |
 | [`docs/kafkaIntegrationTestExplanation.md`](docs/kafkaIntegrationTestExplanation.md) | How the Kafka round-trip integration test works using testcontainers — spinning up a real broker, publishing, consuming, and verifying the message in CI. |
 | [`docs/number-flow-explained.md`](docs/number-flow-explained.md) | Why the stats panel, the API response, and the map show different counts — what each number represents and where it comes from in the pipeline. |
-| [`docs/multi-agency-vision.md`](docs/multi-agency-vision.md) | Long-term vision for turning the single-MBTA pipeline into a multi-agency platform with configurable connectors. |
+| [`docs/multi-agency-vision.md`](docs/multi-agency-vision.md) | Analysis from before the second feed: what the single-agency pipeline assumed, and what supporting more agencies would take. |
 | [`docs/archive-consumer.md`](docs/archive-consumer.md) | Design, semantics, and operations for the Go archive consumer and the Python compaction tier — the second Kafka consumer group that writes raw messages to NDJSON.gz, plus the daily verify-then-delete Parquet compaction and its retention policy. |
 | [`docs/incidents/README.md`](docs/incidents/README.md) | Index of the 19 incident postmortems (2026-10-05 → 2026-11-08) — timeline, evidence, root cause, fix, and the alert that would have caught it, for every production incident. |
 | [`docs/retrospective.md`](docs/retrospective.md) | Project retrospective: what was learned, the three incidents worth retelling, and what would be done differently. |

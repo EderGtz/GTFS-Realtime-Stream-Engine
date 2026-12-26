@@ -32,7 +32,7 @@ Code lives in `archive-consumer/`:
 |---|---|
 | `main.go` | Wiring: config → writer → kafka.Reader → consume loop; SIGTERM/SIGINT graceful shutdown; minute-level stats log |
 | `config.go` | Fail-loud env config (same discipline as `ingestion-service/src/config.ts`) |
-| `writer.go` | NDJSON writer: hourly rotation, gzip finalization, crash-safe rename |
+| `writer.go` | NDJSON writer: hourly rotation, gzip finalization, recovery after a crash |
 | `archive.go` | Consume loop: batch → write → fsync → commit (at-least-once) |
 | `env.go` | Minimal `.env` loader for local dev |
 | `archive_integration_test.go` | Real-Kafka test (testcontainers, KRaft): round-trip, decoupling, restart behavior |
@@ -42,16 +42,19 @@ Code lives in `archive-consumer/`:
 ```
 data/archive/                  ← bind-mounted to /data/archive in compose
   2026-10-20/
-    00.ndjson.gz               ← closed hour, gzipped exactly once
+    00.ndjson.gz               ← closed hour, gzipped
     01.ndjson                  ← active hour: plain, appendable
 ```
 
 - One Kafka message = one NDJSON line, **byte-identical** to the value
   ingestion-service published (`producer.ts` `publishTelemetries`).
 - Partitioned by **write time (UTC)**, not event time — see decisions below.
-- The active hour's file stays plain so a crash can never corrupt it and a
-  restart can append to it. Each file is gzipped to `.ndjson.gz` exactly once,
-  when its hour is definitely over (at rotation or at the next startup).
+- The active hour's file stays plain so a crash costs at most its last line and
+  a restart can append to it. Each file is gzipped to `.ndjson.gz` when its hour
+  is over (at rotation or at the next startup).
+- A `.ndjson.gz` can hold several gzip members, one after the other, if the
+  clock stepped back into an hour that was already closed. `zcat`, Python and
+  DuckDB read them as one file.
 
 ## Semantics
 
@@ -68,9 +71,17 @@ is committed and Kafka redelivers after restart. Consequences:
 
 - Crash mid-write → the plain file ends with at most one partial line; all
   previous lines are intact (this is why the active file is plain, not gz).
-- Crash mid-gzip → gzip uses tmp + atomic rename; a complete `.gz` at the final
-  name is always valid. If both `HH.ndjson` and `HH.ndjson.gz` exist (crash
-  between rename and removal), startup keeps the `.gz` and drops the plain file.
+  Before the file is appended to or gzipped, the partial line is cut and logged.
+  Nothing is lost: its offset was never committed, so Kafka redelivers it.
+- Crash mid-gzip → the `.gz` is written to a tmp file, fsynced and renamed, and
+  the directory is fsynced, all before the plain file is removed. A power loss
+  leaves at least one complete copy.
+- Both `HH.ndjson` and `HH.ndjson.gz` exist → if the `.gz` already ends with the
+  plain file's lines (crash between rename and removal), the plain file is
+  dropped. If not (the clock stepped back), its lines are added to the `.gz`.
+- The existing `.gz` is damaged → it is renamed to `HH.ndjson.gz.corrupt-<n>`
+  with an error in the log, and the plain file is gzipped in its place. The
+  compactor ignores the renamed file, and nothing deletes it.
 - Restart within the same hour → appends to the existing plain file.
 - Restart later → startup gzips every stale plain file whose hour is over.
 
@@ -160,7 +171,9 @@ data/archive/
     07.ndjson               ← active hour (transient, plain)
   parquet/
     date=2026-10-20/
-      data.parquet          ← compacted tier: one zstd Parquet file per day
+      00.parquet            ← compacted tier: one zstd Parquet file per hour
+      01.parquet
+      _01.unreadable.ndjson.gz   ← only if that hour had lines Parquet cannot hold
 ```
 
 **Fidelity — why the `raw` column exists.** Parquet is rigid; NDJSON is not.
@@ -176,12 +189,25 @@ promoted columns: `agency_id`, `vehicle_id`, `trip_id`, `route_id`,
 `raw`; a malformed *known* field degrades to NULL (`TRY_CAST`) instead of
 aborting the whole day's write. Replay back to NDJSON is `SELECT raw FROM ...`.
 
-**Eligibility** (a day is compacted only when all hold): older than 48h; every
-hourly file is `.gz` (no plain leftover); no existing Parquet output
-(idempotency — re-folding and re-running are no-ops).
+**Bad lines.** They never block a day and are never thrown away. A line that is
+not valid JSON becomes a normal row: `raw` holds the line and every promoted
+column is NULL. A line that a Parquet text column cannot hold (invalid UTF-8, a
+stray control byte the reader splits on, or 2 MB and longer) is copied byte for
+byte to `_HH.unreadable.ndjson.gz` in the same directory; the underscore makes
+pyarrow and pandas skip it. Both are counted in a warning when the day is
+compacted. To find the first kind:
+`SELECT raw FROM ... WHERE NOT json_valid(raw)`.
+
+**Eligibility** (a day is compacted only when all hold): at least
+`COMPACT_MIN_AGE_HOURS` since its 00:00 UTC (default 48, minimum 24); it has
+hourly files and every one is `.gz` (no plain leftover); no existing Parquet
+output (idempotency — re-folding and re-running are no-ops); not past
+`PARQUET_KEEP_DAYS`. A day past that window would be pruned in the same pass, so
+it is skipped with a warning and its raw files stay until somebody removes them
+or raises the retention.
 
 **Verify-then-delete.** Raw files are deleted only when a fresh re-count shows
-Parquet rows == raw lines, *and* the Parquet output is older than
+Parquet rows + unreadable lines == raw lines, *and* the Parquet output is older than
 `COMPACT_KEEP_RAW_DAYS` (default 7; `0` = delete immediately after
 verification). A verification failure keeps the raw tier intact and makes
 `--once` exit non-zero, so the raw NDJSON remains the safe copy.

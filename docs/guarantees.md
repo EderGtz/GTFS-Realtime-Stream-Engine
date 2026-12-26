@@ -65,7 +65,11 @@ If the archive consumer crashes before the commit, Kafka redelivers the batch af
 
 **Guarantee: Crash-safe files**
 
-The active hour's file is plain NDJSON (appendable), so a crash leaves at most one partial line and every earlier line intact. Closed hours are gzipped exactly once via tmp-file + atomic rename; a `.ndjson.gz` file at its final name is always complete. On startup the service finalizes (gzips) any stale plain files and appends to the current hour's file if it already exists.
+The active hour's file is plain NDJSON (appendable), so a crash leaves at most one partial line and every earlier line intact. That partial line is cut before the file is appended to or gzipped, so it never merges with another record; its offset was never committed, so Kafka redelivers it. Closed hours are gzipped via tmp-file + fsync + atomic rename, and the plain file is removed only after the `.ndjson.gz` and its directory entry are on disk. On startup the service finalizes (gzips) any stale plain files and appends to the current hour's file if it already exists.
+
+**Guarantee: A closed hour never overwrites or hides new lines**
+
+If the clock steps back into an hour that already has a `.ndjson.gz`, the new lines are added to that file as another gzip member. If an existing `.ndjson.gz` turns out to be damaged, it is renamed and kept, and the plain file is gzipped under the normal name.
 
 **What the archive does NOT guarantee:** the caveats of Section 6 still apply — messages published while no consumer is running are lost once Kafka's retention window (72h) evicts them. The archive *extends* replayability far beyond 72h, but only for messages it actually received. Files are partitioned by archive write time (UTC), not vehicle event time.
 
@@ -75,9 +79,13 @@ The active hour's file is plain NDJSON (appendable), so a crash leaves at most o
 
 **Guarantee: Compaction is idempotent, and raw deletion is gated on verification.**
 
-The archive compactor (`archive-compactor/`, see `docs/archive-consumer.md`) folds fully-closed days of NDJSON.gz into zstd Parquet (`parquet/date=YYYY-MM-DD/`), keeping the source line verbatim in a `raw` column. Compaction is idempotent — re-folding a day reproduces the same output, and a day is only eligible once (older than 48h, every hourly file gzipped, no existing Parquet output).
+The archive compactor (`archive-compactor/`, see `docs/archive-consumer.md`) folds fully-closed days of NDJSON.gz into zstd Parquet (`parquet/date=YYYY-MM-DD/`), keeping the source line verbatim in a `raw` column. Compaction is idempotent — re-folding a day reproduces the same output, and a day is only eligible once (at least `COMPACT_MIN_AGE_HOURS` old, default 48; every hourly file gzipped; no existing Parquet output; still inside the Parquet retention window).
 
-Raw files are deleted only after **both** gates pass: a fresh row-count verification (Parquet rows must equal raw lines, re-read from disk — not a marker file) and a grace period (`COMPACT_KEEP_RAW_DAYS`, default 7 days of mtime; `0` deletes immediately after verification). If verification fails — for example a corrupt truncated `.gz` — nothing is deleted and `--once` reports an error, so the raw tier always remains the safe copy.
+Raw files are deleted only after **both** gates pass: a fresh count (every raw line must be a Parquet row or a line of an unreadable file, all re-read from disk — not a marker file) and a grace period (`COMPACT_KEEP_RAW_DAYS`, default 7 days of mtime; `0` deletes immediately after verification). If verification fails — for example a corrupt truncated `.gz` — nothing is deleted and `--once` reports an error, so the raw tier always remains the safe copy.
+
+**Guarantee: A bad line neither blocks its day nor disappears.** A line that is not valid JSON is stored as a row with the line in `raw` and NULL in every other column. A line that Parquet text cannot hold, such as invalid UTF-8, is copied byte for byte to `_HH.unreadable.ndjson.gz` next to the Parquet files. The number of both is logged, and both count in the verification. They follow the retention of their day.
+
+Days that are already past `PARQUET_KEEP_DAYS` when the compactor first sees them are not compacted, because they would be pruned at once. Their raw files were never verified, so they are kept and reported on every pass.
 
 Schema evolution is non-breaking: unknown new fields survive verbatim in `raw`, and a malformed value in a known field degrades to NULL (`TRY_CAST`) rather than failing the whole compaction.
 

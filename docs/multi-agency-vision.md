@@ -1,5 +1,11 @@
 # Multi-Agency: What It Would Take, and Why It Is Not Built
 
+> **Historical document.** It was written while the MBTA was the only feed. The
+> pipeline became multi-agency on 2026-12-25 and Metrobús is live as a second
+> feed; the current plan and what changed are in
+> [`mexico-connector-plan.md`](mexico-connector-plan.md). The file references
+> below point to the code of that time.
+
 ## Status and Decision
 
 This project ingests exactly one feed: MBTA's GTFS-Realtime

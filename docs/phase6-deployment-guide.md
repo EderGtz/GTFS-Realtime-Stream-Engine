@@ -1,7 +1,7 @@
 # Phase 6: Production Deployment Runbook
 
 **Status:** Running since 2026-09-25
-**Stack:** Kafka (KRaft) + MongoDB + Ingestion Service + Analytics Engine + API
+**Stack:** Kafka (KRaft) + MongoDB + PostgreSQL + Ingestion Service + Analytics Engine + API + Archive + Archive Compactor
 
 ---
 
@@ -135,14 +135,15 @@ decisions:
 
 ### YAML anchor for shared environment
 
-All three app services connect to the same Kafka and MongoDB. A
+Ingestion, analytics and the API share their connection settings. A
 `x-common-env` anchor eliminates duplication:
 
 ```yaml
 x-common-env: &common-env
-  KAFKA_BROKER: kafka:29092
-  MONGO_URI: mongodb://mongodb:27017/gtfs_realtime
-  MONGO_DATABASE: gtfs_realtime
+  KAFKA_BROKER: ${KAFKA_BROKER}
+  MONGO_URI: ${MONGO_URI}
+  MONGO_DATABASE: ${MONGO_DATABASE}
+  PG_DSN: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
 ```
 
 Services merge with `<<: *common-env` and add service-specific vars
@@ -165,18 +166,24 @@ naming convention).
 
 ### Health checks and startup ordering
 
-Infrastructure services (Kafka, MongoDB) have health checks with
+Infrastructure services (Kafka, MongoDB, PostgreSQL) have health checks with
 `start_period` to account for cold-start time. Application services
 use `depends_on: condition: service_healthy` to avoid connection
 refused errors on startup.
 
-### No `.env` file needed
+### One `.env` file, in the repository root
 
-All configuration is inline via the YAML anchor and `environment:`
-blocks. The ingestion service's `process.loadEnvFile()` and analytics
-engine's `dotenv.load_dotenv()` silently skip when no `.env` file
-exists, falling back to the environment variables Docker Compose
-provides.
+Compose fills the `${...}` placeholders from a `.env` next to
+`docker-compose.yml`. Copy [`.env.example`](../.env.example), which lists
+every variable the compose file reads. `KAFKA_BROKER`, `MONGO_URI`,
+`MONGO_DATABASE` and the three `POSTGRES_*` variables are mandatory: when one
+is missing, Compose only warns and passes an empty value, and the services
+fail later. The rest are optional.
+
+The containers need no `.env` of their own. The ingestion service's
+`process.loadEnvFile()` and the analytics engine's `dotenv.load_dotenv()` skip
+a missing file and use the variables Compose provides. The `.env.example` files
+inside the services are for running them outside Docker.
 
 ---
 
@@ -187,13 +194,20 @@ ssh deployer@<server>
 cd ~/workspace/GTFS-Realtime-Stream-Engine
 
 # First deploy
+cp .env.example .env && chmod 600 .env
+nano .env                   # set POSTGRES_PASSWORD and the optional values
+mkdir -p data/archive && sudo chown 10001:10001 data/archive   # user of the archive containers
+
 docker compose build
 docker compose up -d
 
 ```
 
+PostgreSQL reads `POSTGRES_*` only when it creates its volume. Changing the
+password in `.env` later does not change it in the database.
+
 Build takes 2-5 minutes on first run (dependency download), ~30 seconds
-on subsequent runs (layer caching). Kafka and MongoDB volumes persist across rebuilds.
+on subsequent runs (layer caching). Kafka, MongoDB and PostgreSQL volumes persist across rebuilds.
 
 ### Continuous deployment
 
@@ -443,7 +457,7 @@ helmet configuration. See `ingestion-service/src/api/server.ts`.
 ### Service won't start — connection refused
 
 The `depends_on: condition: service_healthy` should prevent this, but
-if Kafka or MongoDB health checks are slow:
+if Kafka, MongoDB or PostgreSQL health checks are slow:
 
 ```bash
 docker compose restart <service-name>
