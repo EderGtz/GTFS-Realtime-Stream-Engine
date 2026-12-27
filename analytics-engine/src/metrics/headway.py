@@ -32,8 +32,11 @@ if TYPE_CHECKING:
 BUNCHED_BELOW = 0.25  # notebook 05, Section F
 GAPPED_ABOVE = 1.75
 MIN_SCHEDULED_HEADWAY_SECONDS = 60
-# A longer wait is a break in the service, not a gap between two vehicles.
-MAX_HEADWAY = timedelta(minutes=90)
+# Rarer trips are left out: that much time is a break in the service.
+MAX_SCHEDULED_HEADWAY_SECONDS = 100 * 60
+# How far back the previous vehicle is searched. It must fit a gap in the rarest
+# service, which begins at 175% of it.
+MAX_HEADWAY = timedelta(hours=3)
 # Between two arrivals further apart than this, the stops skipped are a guess.
 MAX_SKIP = timedelta(minutes=15)
 # No arrival in the whole fleet for this long means that the data stopped.
@@ -73,7 +76,8 @@ def scheduled_headways(
     runs on another day. For a trip that runs on several, the first day wins.
     """
     result = pd.Series(float("nan"), index=stop_times.index)
-    if "direction_id" not in trips or "stop_id" not in stop_times:
+    has_columns = "direction_id" in trips and "stop_id" in stop_times
+    if not has_columns or stop_times["arrival_time"].notna().sum() == 0:
         return result
 
     trip = trips.drop_duplicates("trip_id").set_index("trip_id")
@@ -95,7 +99,7 @@ def scheduled_headways(
 
 
 def _seconds(times: pd.Series) -> pd.Series:
-    parts = times.str.split(":", expand=True).astype(float)
+    parts = times.astype("string").str.split(":", expand=True).astype(float)
     return parts[0] * 3600 + parts[1] * 60 + parts[2]
 
 
@@ -136,7 +140,9 @@ def _headway_ratio(
     headway = current.at - previous.at
     if (
         scheduled is None
-        or scheduled < MIN_SCHEDULED_HEADWAY_SECONDS
+        or not MIN_SCHEDULED_HEADWAY_SECONDS
+        <= scheduled
+        <= MAX_SCHEDULED_HEADWAY_SECONDS
         or headway > MAX_HEADWAY
         or previous.vehicle_id == current.vehicle_id
         or any(previous.at < e and s < current.at for s, e in outages)

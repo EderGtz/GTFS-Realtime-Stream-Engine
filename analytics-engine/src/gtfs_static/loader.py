@@ -138,7 +138,12 @@ class GtfsStaticData:
 
         trips_df = pd.read_csv(
             self.gtfs_dir / "trips.txt",
-            dtype={"trip_id": str, "route_id": str, "trip_short_name": str},
+            dtype={
+                "trip_id": str,
+                "route_id": str,
+                "service_id": str,
+                "trip_short_name": str,
+            },
         )
         stop_times_df = pd.read_csv(
             self.gtfs_dir / "stop_times.txt",
@@ -232,8 +237,14 @@ class GtfsStaticData:
         """Whether the loaded services include the day of `moment`."""
         if self._current_service_date is None:
             return False
-        day = _agency_today(self.timezone, moment)
-        return abs(day - self._current_service_date) <= timedelta(days=1)
+        # After midnight, the trips of the evening before are still running.
+        days = {
+            _agency_today(self.timezone, at)
+            for at in (moment, moment - timedelta(hours=4))
+        }
+        return all(
+            abs(day - self._current_service_date) <= timedelta(days=1) for day in days
+        )
 
     def has_changed(self) -> bool:
         """

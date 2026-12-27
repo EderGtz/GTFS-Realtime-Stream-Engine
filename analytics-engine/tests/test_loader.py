@@ -1031,7 +1031,24 @@ def test_load_adds_the_scheduled_headway_of_the_day(gtfs_dir, monkeypatch):
     # 03:00 UTC on the 27th is still the 26th there.
     assert data.covers(datetime(2026, 12, 27, 3, tzinfo=UTC))
     assert not data.covers(datetime(2026, 12, 27, 17, tzinfo=UTC))
+    # 1 a.m. on the 24th still belongs to the service of the 23rd.
+    assert not data.covers(datetime(2026, 12, 24, 6, tzinfo=UTC))
+    assert data.covers(datetime(2026, 12, 24, 17, tzinfo=UTC))
 
 
 def _fixed_today(timezone, now=None):
     return _agency_today(timezone, now or datetime(2026, 12, 25, 17, tzinfo=UTC))
+
+
+def test_numeric_service_ids_match_the_calendar(gtfs_dir, monkeypatch):
+    monkeypatch.setattr("gtfs_static.loader._agency_today", _fixed_today)
+    trips = pd.read_csv(gtfs_dir / "trips.txt", dtype=str).assign(service_id="7")
+    trips.to_csv(gtfs_dir / "trips.txt", index=False)
+    pd.DataFrame([{"service_id": "7", "date": "20261225", "exception_type": 1}]).to_csv(
+        gtfs_dir / "calendar_dates.txt", index=False
+    )
+
+    data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
+    data.load()
+
+    assert data.stop_times_lookup

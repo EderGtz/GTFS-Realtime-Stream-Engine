@@ -1,5 +1,6 @@
 """Tests for metrics/headway.py, with a route every ten minutes."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -115,8 +116,23 @@ def test_missing_data_is_not_a_gap(timetable):
     assert counts is None
 
 
-def test_the_end_of_the_service_is_not_a_gap(timetable):
-    assert count(timetable, arrival(1, -80), arrival(2, 15)) is None
+def with_headway(timetable, minutes):
+    for key, stop in timetable.stop_times_lookup.items():
+        timetable.stop_times_lookup[key] = replace(stop, scheduled_headway=minutes * 60)
+    return timetable
+
+
+@pytest.mark.parametrize(("wait", "gapped"), [(95, 0), (106, 1), (170, 1)])
+def test_an_hourly_service_has_gaps_too(timetable, wait, gapped):
+    hourly = with_headway(timetable, 60)
+    others = [arrival(99, minute) for minute in range(-180, 150, 3)]
+    counts = count(hourly, arrival(1, 10 - wait), arrival(2, 10), others=others)
+    assert counts == HeadwayCounts(1, 0, gapped)
+
+
+def test_a_break_in_the_service_is_not_a_gap(timetable):
+    morning_only = with_headway(timetable, 240)
+    assert count(morning_only, arrival(1, -80), arrival(2, 15)) is None
 
 
 def test_trips_without_timetable_are_ignored(timetable):
@@ -169,4 +185,15 @@ def test_a_feed_without_directions_has_no_headways():
         [{"trip_id": "A", "stop_id": "S", "arrival_time": "08:00:00"}]
     )
     trips = pd.DataFrame([{"trip_id": "A", "route_id": "1", "service_id": "wk"}])
+    assert scheduled_headways(stop_times, trips, [{"wk"}]).isna().all()
+
+
+@pytest.mark.parametrize("times", [[], [None, None]])
+def test_a_timetable_without_times_does_not_break_the_load(times):
+    stop_times = pd.DataFrame(
+        {"trip_id": ["A"] * len(times), "stop_id": ["S"] * len(times)}
+    ).assign(arrival_time=times)
+    trips = pd.DataFrame(
+        [{"trip_id": "A", "route_id": "1", "service_id": "wk", "direction_id": 0}]
+    )
     assert scheduled_headways(stop_times, trips, [{"wk"}]).isna().all()
