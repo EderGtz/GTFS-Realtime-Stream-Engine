@@ -26,6 +26,7 @@ npm-debug.log*
 # Static GTFS files
 MBTA_GTFS/
 MBTA_GTFS_*/
+analytics-engine/data/station_zones/
 
 # Environment and cache files from the analytics engine
 __pycache__/

@@ -20,6 +20,8 @@ The notebooks are organized into two distinct directories: `exploratory/` and `f
 
 5. **`05_bunching_by_headway.ipynb`**: Answer "Does one distance work for every route?". Compared the 100 m rule with one based on the timetable (less than 25% of the scheduled headway), on two captures. Distance is precise but misses more than half of the bunching. The history uses the timetable; the live map keeps the 100 m.
 
+6. **`06_station_zones.ipynb`**: Answer "Which part of the city does each station serve?". Divides Mexico City in Voronoi zones, one per Metrobús station, to see the closest one, where riders wait the most and where stations are far. To see it on a map: `uv run python notebooks/final/station_zones.py`.
+
 **Running them:** open them from `final/` with `uv run jupyter lab`. The first run downloads the timetable that was valid on the day of each capture (`timetable.py`), because the current one no longer has those trips. Notebook 01 is different: it captures from the local Kafka and **overwrites the N3 sample**, so do not run it to only read the results. To undo it: `git restore telemetry_sample_N3.*`.
 
 ---

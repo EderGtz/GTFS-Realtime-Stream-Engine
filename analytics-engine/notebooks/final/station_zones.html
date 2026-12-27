@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The background map asks who is using it. -->
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<link rel="icon" href="data:,">
+<title>Zonas de las estaciones del Metrobús</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin=""></script>
+<style>
+:root { color-scheme: light; --surface: #fff; --ink: #191919; --muted: #5c5c5c; --line: #d9d9d9; --accent: #2370cd; }
+* { box-sizing: border-box; }
+body { margin: 0; height: 100dvh; display: grid; grid-template-columns: 340px 1fr; font: 14px/1.45 system-ui, sans-serif; color: var(--ink); background: var(--surface); }
+#side { overflow: auto; padding: 18px; border-right: 1px solid var(--line); }
+#map { height: 100%; background: #eceff1; }
+.leaflet-tile-pane { filter: grayscale(1) opacity(.65); }
+.spot { display: grid; place-content: center; border-radius: 50%; background: #fff; border: 2px solid #e76624; font-weight: 700; }
+h1 { margin: 0 0 4px; font-size: 18px; }
+h2 { margin: 20px 0 6px; font-size: 14px; }
+p { margin: 0 0 10px; }
+.muted { color: var(--muted); }
+fieldset { margin: 14px 0; padding: 0; border: 0; display: grid; gap: 6px; }
+legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
+label.mode { display: flex; gap: 8px; align-items: baseline; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+label.mode:has(:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+label.mode:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+#legend ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+#legend li { display: flex; align-items: center; gap: 8px; }
+.swatch { width: 22px; height: 14px; border-radius: 3px; border: 1px solid #0003; flex: none; }
+#station { width: 100%; margin: 4px 0 12px; padding: 7px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: inherit; font: inherit; }
+#answer { min-height: 118px; padding: 12px; border-radius: 8px; background: #f4f5f6; }
+#answer strong { display: block; font-size: 16px; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th { text-align: left; font-weight: 600; color: var(--muted); }
+th, td { padding: 5px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
+td:last-child, th:last-child { text-align: right; white-space: nowrap; }
+td button { all: unset; cursor: pointer; color: var(--accent); }
+td button:hover { text-decoration: underline; }
+td button:focus-visible { outline: 2px solid var(--accent); }
+@media (max-width: 760px) {
+    body { height: auto; grid-template-columns: 1fr; grid-template-rows: 55dvh auto; }
+    #map { order: -1; }
+    #side { border: 0; display: flex; flex-direction: column; }
+    /* Next to the map, to see what a touch does. */
+    #answer { order: -1; margin-bottom: 14px; }
+}
+</style>
+</head>
+<body>
+<main id="side">
+  <h1>Zonas de las estaciones</h1>
+  <p class="muted">Cada zona es la parte de la ciudad que tiene más cerca esa estación. <span id="when"></span></p>
+  <fieldset>
+    <legend>¿Qué quieres ver?</legend>
+    <label class="mode"><input type="radio" name="mode" value="wait" checked> ¿Dónde se espera más?</label>
+    <label class="mode"><input type="radio" name="mode" value="near"> ¿Cuál me queda más cerca?</label>
+    <label class="mode"><input type="radio" name="mode" value="far"> ¿Dónde faltan estaciones?</label>
+  </fieldset>
+  <label for="station">Buscar una estación</label>
+  <select id="station"><option value="">Elige una</option></select>
+  <div id="answer" aria-live="polite"></div>
+  <section id="legend" aria-label="Colores"></section>
+  <section id="ranking"></section>
+  <p class="muted" style="margin-top:16px">Distancias en línea recta. La caminata suma un 30% por las calles. Fuente: Metrobús, Ciudad de México. Mapa no oficial.</p>
+</main>
+<div id="map"></div>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+'use strict';
+const data = JSON.parse(document.getElementById('data').textContent);
+const $ = (id) => document.getElementById(id);
+
+// One hue, light to dark: more minutes, darker.
+const STEPS = [
+    { upTo: 1.5, color: '#cce3fd', text: 'Hasta 1.5 min' },
+    { upTo: 2.5, color: '#84b9f3', text: '1.5 a 2.5 min' },
+    { upTo: 4, color: '#338ced', text: '2.5 a 4 min' },
+    { upTo: 6, color: '#1b64be', text: '4 a 6 min' },
+    { upTo: Infinity, color: '#0e3d7e', text: 'Más de 6 min' },
+];
+const NO_DATA = '#bdbdbd', FAR = '#e76624';
+const HINT = matchMedia('(hover: none)').matches
+    ? 'Toca el mapa para elegir un punto.'
+    : 'Mueve el cursor por el mapa. Con un clic fijas el punto, y con otro lo sueltas.';
+const minutes = (value) => value < 1 ? 'menos de 1 min' : value.toFixed(1).replace('.0', '') + ' min';
+const distance = (meters) => meters < 1000 ? Math.round(meters / 10) * 10 + ' m' : (meters / 1000).toFixed(1) + ' km';
+const lineText = (lines) => (lines.length > 1 ? 'Líneas ' : 'Línea ') + lines.join(', ');
+const element = (tag, content) => Object.assign(document.createElement(tag), content);
+
+const map = L.map('map', { preferCanvas: true });
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 18, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+}).addTo(map);
+map.fitBounds(data.places.map((place) => place.at), { padding: [20, 20] });
+
+// Zones below, then the lines, then the stations, whatever the order of drawing.
+for (const [name, height] of [['zones', 410], ['routes', 420], ['stations', 430]]) map.createPane(name).style.zIndex = height;
+const zones = L.layerGroup().addTo(map);
+for (const { color, paths } of data.routes) {
+    for (const path of paths) L.polyline(path, { pane: 'routes', color, weight: 2, opacity: 0.8, interactive: false }).addTo(map);
+}
+for (const { at } of data.places) {
+    L.circleMarker(at, { pane: 'stations', radius: 3, weight: 1, color: '#fff', fillColor: '#191919', fillOpacity: 1, interactive: false }).addTo(map);
+}
+const marks = L.layerGroup().addTo(map);
+const pointer = L.polyline([], { pane: 'stations', color: '#191919', weight: 2, dashArray: '4 5', interactive: false }).addTo(map);
+// The panes cover each other, so the map itself must receive the pointer.
+for (const name of ['zones', 'routes', 'stations']) map.getPane(name).style.pointerEvents = 'none';
+
+const stepOf = (wait) => STEPS.find(({ upTo }) => wait <= upTo);
+let mode = 'wait', shapes = new Map(), selected = null, pinned = false;
+
+function styleOf(place) {
+    const base = { weight: 1, color: '#fff', opacity: 0.9, fillOpacity: 0.72 };
+    if (mode === 'wait') return { ...base, fillColor: place.wait === null ? NO_DATA : stepOf(place.wait).color };
+    if (mode === 'near') return { ...base, color: '#5c5c5c', fillColor: '#84b9f3', fillOpacity: 0.12 };
+    return { ...base, color: '#8a8a8a', fillOpacity: 0 };
+}
+
+function drawZones() {
+    zones.clearLayers();
+    // To compare waits only the walkable part counts; the rest needs the whole zone.
+    shapes = new Map(data.places.map((place) => [place,
+        L.polygon(mode === 'wait' ? place.reach : place.zone, { ...styleOf(place), pane: 'zones', interactive: false }).addTo(zones)]));
+    marks.clearLayers();
+    if (mode !== 'far') return;
+    data.spots.forEach(({ at, meters }, index) => {
+        L.circle(at, { pane: 'stations', radius: meters, color: FAR, weight: 2, fillColor: FAR, fillOpacity: 0.14, interactive: false }).addTo(marks);
+        L.marker(at, { interactive: false, keyboard: false, icon: L.divIcon({ className: 'spot', iconSize: [26, 26], html: String(index + 1) }) }).addTo(marks);
+    });
+}
+
+/** The closest station decides the zone: that is what Voronoi means. */
+function closest(point) {
+    let best = null, meters = Infinity;
+    for (const place of data.places) {
+        const far = map.distance(point, place.at);
+        if (far < meters) [best, meters] = [place, far];
+    }
+    return best;
+}
+
+/** `place` settles the spots that are equally far from three stations. */
+function show(point, place = closest(point)) {
+    const meters = map.distance(point, place.at);
+    if (selected && selected !== place) shapes.get(selected).setStyle(styleOf(selected));
+    selected = place;
+    shapes.get(place).setStyle({ weight: 3, color: '#191919', opacity: 1 }).bringToFront();
+    pointer.setLatLngs([point, place.at]);
+    $('station').value = data.places.indexOf(place);
+
+    const walk = Math.max(1, Math.round(meters / data.meters_per_minute));
+    const isThere = meters < 10;
+    const lines = [lineText(place.lines) + (isThere ? '' : ' · a ' + distance(meters) + ', unos ' + walk + ' min caminando')];
+    if (place.wait === null) lines.push('No se puede medir la espera: se vieron muy pocos camiones, quizá por un desvío.');
+    else {
+        lines.push('Espera promedio: ' + minutes(place.wait) + '. Según el horario serían ' + minutes(place.planned) + '.');
+        if (place.worst - place.best >= 0.5) lines.push('Cambia según ' + (place.lines.length > 1 ? 'la línea y el sentido' : 'el sentido') + ': de ' + minutes(place.best) + ' a ' + minutes(place.worst) + '.');
+    }
+    if (meters > data.walk_limit) lines.push('Está lejos para llegar a pie.');
+    $('answer').replaceChildren(element('strong', { textContent: place.name }), ...lines.map((textContent) => element('div', { textContent })));
+}
+map.on('mousemove', ({ latlng }) => { if (!pinned) show(latlng); });
+map.on('click', ({ latlng }) => { pinned = L.Browser.mobile || !pinned; show(latlng); });
+
+function drawLegend() {
+    const items = {
+        wait: [...STEPS.map(({ color, text }) => [color, text]), [NO_DATA, 'No se puede medir']],
+        near: [],
+        far: [[FAR, 'Círculo sin ninguna estación adentro']],
+    }[mode];
+    const list = element('ul', {});
+    for (const [color, text] of items) {
+        const item = element('li', {});
+        const swatch = element('span', { className: 'swatch' });
+        swatch.style.background = color;
+        item.append(swatch, text);
+        list.append(item);
+    }
+    const title = element('h2', { textContent: mode === 'wait' ? 'Espera promedio' : 'Los huecos' });
+    $('legend').replaceChildren(...(items.length ? [title, list] : []));
+}
+
+function goTo(at, place) {
+    map.setView(at, 14);
+    pinned = true;
+    show(L.latLng(at), place);
+    // On a phone the map may be above, out of the screen.
+    $('map').scrollIntoView({ block: 'nearest' });
+}
+
+function drawRanking() {
+    const box = $('ranking');
+    box.replaceChildren();
+    if (mode === 'near') return;
+    const isWait = mode === 'wait';
+    const rows = isWait
+        ? data.places.filter(({ wait }) => wait !== null).sort((a, b) => b.wait - a.wait).slice(0, 12)
+            .map((place) => [place.name, minutes(place.wait), place.at, place])
+        : data.spots.map(({ nearest, meters, at }, index) => [
+            (index + 1) + '. Cerca de ' + data.places[nearest].name, distance(meters), at, data.places[nearest]]);
+    const table = element('table', {});
+    const head = table.createTHead().insertRow();
+    for (const textContent of ['Lugar', isWait ? 'Espera' : 'A la estación']) head.append(element('th', { scope: 'col', textContent }));
+    const body = table.createTBody();
+    for (const [textContent, value, at, place] of rows) {
+        const row = body.insertRow();
+        const button = element('button', { textContent });
+        button.addEventListener('click', () => goTo(at, place));
+        row.insertCell().append(button);
+        row.insertCell().textContent = value;
+    }
+    box.append(element('h2', { textContent: isWait ? 'Donde más se espera' : 'Los diez huecos más grandes' }), table);
+}
+
+function draw() {
+    selected = null;
+    pinned = false;
+    pointer.setLatLngs([]);
+    drawZones();
+    drawLegend();
+    drawRanking();
+    $('answer').replaceChildren(element('div', { className: 'muted', textContent: HINT }));
+}
+data.places.forEach(({ name }, index) => $('station').append(new Option(name, index)));
+$('station').addEventListener('change', ({ target }) => {
+    const place = data.places[target.value];
+    if (place) goTo(place.at, place);
+});
+for (const input of document.querySelectorAll('[name="mode"]')) {
+    input.addEventListener('change', () => { mode = input.value; draw(); });
+}
+$('when').textContent = 'Medido el ' + new Date(data.measured_at).toLocaleString('es-MX', { dateStyle: 'long', timeStyle: 'short', timeZone: 'America/Mexico_City' }) + ', con la hora anterior.';
+draw();
+</script>
+</body>
+</html>

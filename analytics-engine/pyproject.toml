@@ -27,6 +27,8 @@ dev = [
     "pytest>=9.1.1",
     "pytest-timeout>=2.4.0",
     "ruff>=0.9.0",
+    "scipy>=1.18.1",
+    "shapely>=2.2.0",
     "testcontainers>=4.15.0",
 ]
 
