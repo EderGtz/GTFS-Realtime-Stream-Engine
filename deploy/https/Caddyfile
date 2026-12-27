@@ -1,0 +1,29 @@
+# HTTPS of docker-compose.yml. PUBLIC_HOST is the IP address of the server.
+{
+	admin off
+	# Browsers do not say which site they want when the address is an IP.
+	default_sni {$PUBLIC_HOST}
+	servers :3000 {
+		# HTTP/3 would need the same port over UDP, which is closed.
+		protocols h1 h2
+		listener_wrappers {
+			# Links from before HTTPS point to this same port.
+			http_redirect
+			tls
+		}
+	}
+}
+
+https://{$PUBLIC_HOST}:3000 {
+	tls {
+		issuer acme {
+			dir {$ACME_DIRECTORY}
+			# Let's Encrypt only certifies an IP with this profile. It lasts 6
+			# days; Caddy renews it.
+			profile shortlived
+			# That check arrives on port 443, which is not ours.
+			disable_tlsalpn_challenge
+		}
+	}
+	reverse_proxy gtfs_api:3000
+}

@@ -11,7 +11,7 @@ async function bootstrap() {
         openApiCollections(),
         openPgPool(),
     ]);
-    const app = createApp(collections, pgPool);
+    const app = createApp(collections, pgPool, config.api.proxyHops);
 
     const server = app.listen(config.api.port, () => {
         logger.info('API server listening on port %d', config.api.port);

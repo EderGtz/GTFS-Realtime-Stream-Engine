@@ -140,5 +140,7 @@ jobs:
 
     - name: Public URL responds
       run: |
-        curl -fsS --retry 5 --retry-all-errors --max-time 15 "http://$DEPLOY_HOST:3000/health" | grep -q '"status":"ok"'
-        curl -fsS --retry 5 --retry-all-errors --max-time 15 -o /dev/null "http://$DEPLOY_HOST:3000/map"
+        # Also fails when the certificate was not renewed.
+        curl -fsS --retry 5 --retry-all-errors --max-time 15 "https://$DEPLOY_HOST:3000/health" | grep -q '"status":"ok"'
+        # Links from before HTTPS still arrive.
+        curl -fsSL --retry 5 --retry-all-errors --max-time 15 -o /dev/null "http://$DEPLOY_HOST:3000/map"

@@ -146,10 +146,14 @@ services:
     tmpfs:
       - /tmp
     ports:
-      - "0.0.0.0:3000:3000"
+      # The public entry is deploy/https, over the network they share.
+      - "127.0.0.1:3000:3000"
+    networks: [default, public]
     environment:
       <<: *common-env
       API_PORT: "3000"
+      # Caddy, in deploy/https. Without it the port is only on the loopback.
+      TRUST_PROXY_HOPS: "1"
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:3000/health >/dev/null 2>&1 || exit 1"]
       interval: 30s
@@ -255,6 +259,12 @@ services:
     depends_on:
       archive:
         condition: service_healthy
+
+networks:
+  # The API and the HTTPS proxy, without the databases and Kafka.
+  public:
+    name: gtfs_public
+    internal: true
 
 volumes:
   mongodb_data:

@@ -1,0 +1,46 @@
+name: gtfs-https
+
+# The public entry of the stack: HTTPS on port 3000, in front of the API. Apart
+# from the main file, so the automatic deploy never touches it. Steps in
+# docs/phase6-deployment-guide.md, "Transport security".
+
+services:
+  caddy:
+    image: caddy:2.11.9-alpine
+    container_name: gtfs_https
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    mem_limit: 128m
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:?public IP address of the server}
+      ACME_DIRECTORY: ${ACME_DIRECTORY:-https://acme-v02.api.letsencrypt.org/directory}
+    ports:
+      # Let's Encrypt only checks the server on port 80. The rest is redirected.
+      - "${PUBLIC_HOST}:80:80"
+      # Only the public address: the API keeps this port on the loopback one.
+      - "${PUBLIC_HOST}:3000:3000"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Certificates are limited per week, so they must survive a restart.
+      - certificates:/data
+      - caddy_config:/config
+    networks: [default, public]
+
+networks:
+  public:
+    # Belongs to the main stack. Only the API is there: from here nobody
+    # reaches Kafka or the databases.
+    name: gtfs_public
+    external: true
+
+volumes:
+  certificates:
+  caddy_config:

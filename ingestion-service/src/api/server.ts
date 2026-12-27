@@ -25,23 +25,22 @@ const PUBLIC_DIR = join(import.meta.dirname, '../public');
  * (e.g. health-check-only tests). When absent, the /v1 routes are
  * not mounted. `pgPool` is optional for the same reason, when
  * absent, the /v1/routes/:id/history route is not mounted.
+ * `proxyHops` is how many proxies stand in front, to know the address of each
+ * client: the rate limit would otherwise count all of them as one.
  */
-export function createApp(collections?: ApiCollections, pgPool?: pg.Pool): express.Express {
+export function createApp(collections?: ApiCollections, pgPool?: pg.Pool, proxyHops = 0): express.Express {
     const app = express();
 
     // Case-insensitive route-ID lookup shared by both /v1/routes/:id/...
     // endpoints; built once here so both see the same cached catalog.
     const resolveRoute = createRouteResolver({ collections, pgPool });
 
-    app.set('trust proxy', 0);
+    app.set('trust proxy', proxyHops);
     app.use(compression());
 
     app.use(helmet({
+        // Browsers ignore it for an IP address. FUTURE FIX: enable it with a domain.
         hsts: false,
-        // Browsers ignore both headers over plain HTTP and log an error for
-        // each. FUTURE FIX: enable them together with hsts once TLS exists.
-        crossOriginOpenerPolicy: false,
-        originAgentCluster: false,
         contentSecurityPolicy: {
             directives: {
                 defaultSrc: ["'self'"],
@@ -56,6 +55,7 @@ export function createApp(collections?: ApiCollections, pgPool?: pg.Pool): expre
                 ],
                 connectSrc: ["'self'", "https://tile.openstreetmap.org"],
                 workerSrc: ["'self'"],
+                // Local runs have no TLS.
                 upgradeInsecureRequests: null,
             },
         },

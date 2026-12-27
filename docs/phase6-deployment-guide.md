@@ -319,7 +319,7 @@ docker compose exec mongodb mongosh --eval "use gtfs_realtime; db.schedule_devia
 docker stats --no-stream
 
 # Map loading in browser
-# http://<server>:3000/map
+# https://<server>:3000/map
 ```
 
 The API returns data after the analytics engine completes at least one
@@ -364,6 +364,7 @@ docker system prune -f      # removes unused images, build cache
 
 ```bash
 sudo ufw allow 22/tcp       # SSH
+sudo ufw allow 80/tcp       # Certificate checks and redirects
 sudo ufw allow 3000/tcp     # API + Map
 sudo ufw enable
 ```
@@ -373,30 +374,49 @@ Docker-published ports. Docker creates its own iptables NAT rules that
 bypass UFW's INPUT chain, so `ufw status` can show "3000 allowed" while
 that allowance is not what admits (or blocks) traffic to published
 containers. The real control is the port bindings in `docker-compose.yml`:
-infrastructure ports (MongoDB, PostgreSQL, Kafka) bind to `127.0.0.1` and
-only the API publishes `0.0.0.0:3000`. When adding a published port,
-choose its binding there — UFW still usefully covers SSH and any
+MongoDB, PostgreSQL, Kafka and the API bind to `127.0.0.1`, and only the
+HTTPS proxy (`deploy/https`) listens on the public address. When adding a
+published port, choose its binding there — UFW still usefully covers SSH and any
 non-Docker services.
 
 ### helmet configuration
 
-The API uses helmet for HTTP security headers, but disables HSTS and
-CSP `upgrade-insecure-requests` since the server runs over plain HTTP.
-Without this, browsers would silently upgrade script requests to
-HTTPS, causing the map to fail to load (blank page, no errors in
-console).
+The API uses helmet for HTTP security headers, except two. HSTS does
+nothing for an IP address, and CSP `upgrade-insecure-requests` would break
+local runs, which have no TLS: browsers would silently upgrade script
+requests to HTTPS and show a blank page.
 
-### Transport security (deliberate tradeoff)
+### Transport security
 
-The stack runs plain HTTP on a public IP by decision, not oversight:
+`deploy/https` is a stack of its own with one container, Caddy:
 
-- The exposed surface is read-only public transit data — there are no
-  accounts, no write endpoints, and nothing secret in the responses.
-- Rate limiting, CORS and helmet headers are in place.
+- Port 3000 of the public address: HTTPS, passed on to the API. An old
+  `http://` link to the same port is redirected.
+- Port 80: Let's Encrypt checks there that the server is ours. Everything
+  else is redirected.
+- It shares the `gtfs_public` network with the API only, so it cannot reach
+  the databases or Kafka.
+- The API counts requests by client address, which it now reads from Caddy
+  (`TRUST_PROXY_HOPS`).
 
-Real TLS needs a domain pointed at the box plus a terminating reverse
-proxy in front of port 3000. Until a domain exists, HTTP-only is the
-accepted posture (also listed in README "Known Limitations").
+The certificate is for the IP address, without a domain. It lasts about six
+days and Caddy renews it by itself. The automatic deploy does not touch this
+stack. To start it, or to apply a change in its files:
+
+```bash
+cd deploy/https
+cp .env.example .env        # the first time: write the public IP address
+docker compose up -d --force-recreate
+docker compose logs --tail=20
+```
+
+The main stack must be up first, because it creates the shared network. Never
+delete the `certificates` volume: Let's Encrypt limits how many equal
+certificates it gives per week. To try something, use its staging server
+(`.env.example` says how).
+
+**Going back to plain HTTP:** stop this stack (`docker compose stop`) and
+publish the API again with `"0.0.0.0:3000:3000"` in `docker-compose.yml`.
 
 ---
 

@@ -38,6 +38,8 @@ export const config = {
     },
     api: {
         port: parseInt(envOrDefault("API_PORT", "3000"), 10),
+        /** Proxies in front of the API. With one too many, clients can fake their address. */
+        proxyHops: parseInt(envOrDefault("TRUST_PROXY_HOPS", "0"), 10),
     },
 };
 

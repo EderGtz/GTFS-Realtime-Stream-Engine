@@ -21,10 +21,10 @@
 >   for the full history and [`docs/retrospective.md`](docs/retrospective.md)
 >   for the write-up.
 >
-> Demo: http://157.90.113.98:3000/map (MBTA) and
-> http://157.90.113.98:3000/map/metrobus-cdmx (Metrobús).
+> Demo: https://157.90.113.98:3000/map (MBTA) and
+> https://157.90.113.98:3000/map/metrobus-cdmx (Metrobús).
 
-An event-driven pipeline that ingests, processes, and analyzes public transit telemetry. Deployed and running live at `http://157.90.113.98:3000/map`.
+An event-driven pipeline that ingests, processes, and analyzes public transit telemetry. Deployed and running live at `https://157.90.113.98:3000/map`.
 
 ![Live map: 41 of 227 vehicles more than 5 minutes late, with the delay printed on each late vehicle](docs/img/live_map.png)
 
@@ -41,9 +41,9 @@ The pipeline itself is the core product. It runs continuously against live MBTA 
 The full stack runs on a single small VPS as eight Docker Compose containers — the five app containers built from this repo's five Dockerfiles, plus MongoDB, PostgreSQL and Kafka (upstream images). The pipeline has been running unattended since 2026-09-25.
 
 **Access:**
-- Map: http://157.90.113.98:3000/map
-- Metrobús, Mexico City: http://157.90.113.98:3000/map/metrobus-cdmx
-- API: http://157.90.113.98:3000/v1/status/live
+- Map: https://157.90.113.98:3000/map
+- Metrobús, Mexico City: https://157.90.113.98:3000/map/metrobus-cdmx
+- API: https://157.90.113.98:3000/v1/status/live
 
 For the full deployment runbook, see `docs/phase6-deployment-guide.md`.
 
@@ -195,7 +195,7 @@ These are deliberate, documented tradeoffs. Detailed explanations are in [`docs/
 - **No cross-document atomicity.** Bunching and deviation writes are separate `bulk_write` calls. Idempotent upserts ensure retry convergence.
 - **Archive can contain duplicate lines after a crash.** The archive consumer commits Kafka offsets only after fsync; a crash in between redelivers the batch. At-least-once, same philosophy as above ([`docs/archive-consumer.md`](docs/archive-consumer.md)).
 - **Archive files are partitioned by write time, not event time.** Files are organized by when the message was archived (UTC), not when the vehicle moved. The PostgreSQL hourly stats bucket by arrival hour for the same reason.
-- **Plain HTTP on a public IP — deliberate demo-only choice.** The API surface is read-only public transit data behind Helmet/CORS/rate-limiting; real TLS would need a domain in front of it.
+- **HTTPS on an IP address, without a domain.** Caddy ([`deploy/https/`](deploy/https/)) gets a Let's Encrypt certificate that lasts six days and renews it by itself. If the renewal fails for days, browsers refuse the page. A domain would allow normal certificates and HSTS.
 - **Route lookups only know routes the stack has data for.** `/v1/routes/:id/...` resolves IDs case-insensitively against the route IDs seen in MongoDB/Postgres, then matches exactly. A valid GTFS route that has never produced a ping answers 404 (with a hint), and there is no alias table — MBTA's Silver Line is `741`–`749` in GTFS, not `SL1`.
 
 ## How to Run
@@ -298,6 +298,7 @@ How it works, manual rollback and key rotation: [Section 6 of the runbook](docs/
 ```
 GTFS-Realtime-Stream-Engine/
 ├── docker-compose.yml            # All eight containers: Kafka, MongoDB, PostgreSQL + five app services
+├── deploy/                       # Deploy script, and the HTTPS entry of the server (https/)
 ├── .env.example                  # Variables docker-compose.yml reads (copy to .env)
 ├── README.md
 ├── LICENSE                       # MIT

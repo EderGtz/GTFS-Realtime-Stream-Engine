@@ -29,7 +29,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import Voronoi, cKDTree
 from shapely.geometry import MultiPoint, Point, Polygon
 
-API_URL = os.environ.get("FLEET_API_URL", "http://157.90.113.98:3000")
+API_URL = os.environ.get("FLEET_API_URL", "https://157.90.113.98:3000")
 AGENCY = "metrobus-cdmx"
 DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "station_zones"
 TEMPLATE = Path(__file__).with_name("station_zones.html")
