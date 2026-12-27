@@ -22,6 +22,13 @@ const SAME_BUS_MS = 10 * 60_000;
 export const WINDOW_MS = 60 * 60_000;
 /** Two gaps, the least that says something about regularity. */
 const MIN_PASSAGES = 3;
+/**
+ * With fewer buses seen than this share of the timetable, most of them are
+ * probably on a detour, where they are not counted: riders wait less than the
+ * gaps between the few that were seen.
+ */
+const MIN_SEEN_SHARE = 0.5;
+const NO_FIGURES = { every_seconds: null, longest_seconds: null, wait_seconds: null };
 
 interface Passage {
     vehicleId: string;
@@ -73,6 +80,11 @@ function scheduledInLastHour(scheduled: number[], hour: number, minute: number):
     return (scheduled[hour + 1] ?? 0) * share + (scheduled[hour] ?? 0) * (1 - share);
 }
 
+/** `expected`: departures of the timetable in one hour. */
+export function isMostlyUnseen(passages: number, expected: number, measuredMs: number): boolean {
+    return passages < expected * Math.min(1, measuredMs / WINDOW_MS) * MIN_SEEN_SHARE;
+}
+
 /** `isServiceOver`: no more buses are due, so the time since the last one is not a gap. */
 export function summarize(passages: number[], nowMs: number, isServiceOver = false): Pick<FleetDirection,
     'every_seconds' | 'longest_seconds' | 'wait_seconds' | 'last_passage_at' | 'passages'
@@ -83,7 +95,7 @@ export function summarize(passages: number[], nowMs: number, isServiceOver = fal
         last_passage_at: last === undefined ? null : new Date(last).toISOString(),
     };
     if (last === undefined || passages.length < MIN_PASSAGES) {
-        return { ...base, every_seconds: null, longest_seconds: null, wait_seconds: null };
+        return { ...base, ...NO_FIGURES };
     }
     const gaps = passages.slice(1).map((atMs, index) => (atMs - passages[index]!) / 1000);
     const total = gaps.reduce((sum, gap) => sum + gap, 0);
@@ -169,12 +181,14 @@ export function createHeadwayTracker(): HeadwayTracker {
                 // The timetable is known by hour, so the last hour of service
                 // already counts as over.
                 const isServiceOver = (scheduled[hour + 2] ?? 0) === 0;
+                const seen = (passages.get(id) ?? []).map(({ atMs }) => atMs);
                 const list = directions.get(stationId) ?? [];
                 list.push({
                     line,
                     toward,
                     scheduled_seconds: expected >= 1 ? Math.round(3600 / expected) : null,
-                    ...summarize((passages.get(id) ?? []).map(({ atMs }) => atMs), nowMs, isServiceOver),
+                    ...summarize(seen, nowMs, isServiceOver),
+                    ...(isMostlyUnseen(seen.length, expected, nowMs - (since ?? nowMs)) ? NO_FIGURES : {}),
                 });
                 directions.set(stationId, list);
             }

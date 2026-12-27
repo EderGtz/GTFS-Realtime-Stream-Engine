@@ -1,7 +1,7 @@
 import AdmZip from 'adm-zip';
 import { describe, expect, test } from 'vitest';
 
-import { createHeadwayTracker, summarize } from '../src/fleet/headway.js';
+import { createHeadwayTracker, isMostlyUnseen, summarize } from '../src/fleet/headway.js';
 import { createPath, headingAt, orientPath, projectOnPath } from '../src/fleet/path.js';
 import { readFleetRoutes } from '../src/fleet/routes.js';
 import { activeServices, localTime, previousDate } from '../src/fleet/service-day.js';
@@ -227,6 +227,37 @@ describe('headway', () => {
         // Two departures between 08:00 and 09:00, seen at 08:59.
         expect(measure([], EIGHT + 59 * MINUTE)('B', 'Station D')?.scheduled_seconds).toBeCloseTo(1831, -1);
         expect(measure([], EIGHT + 5 * 60 * MINUTE)('B', 'Station D')?.scheduled_seconds).toBeNull();
+    });
+});
+
+describe('buses that nobody sees', () => {
+    /** One departure every two minutes from 08:00 to 08:58. */
+    const busy = network({
+        'trips.txt': 'route_id,service_id,trip_id,shape_id\n' + Array.from({ length: 30 }, (_, index) => `N,week,n${index},up\n`).join(''),
+        'stop_times.txt': 'trip_id,departure_time,stop_id,stop_sequence\n'
+            + Array.from({ length: 30 }, (_, index) => trip(`n${index}`, ['A'], `08:${index * 2}`) + `n${index},09:30:00,D,2\n`).join(''),
+    });
+    const seen = (count: number) => {
+        const rides = Array.from({ length: count }, (_, index) => ride(`bus${index}`, EIGHT + index * 2 * MINUTE));
+        return measure(rides.flat(), EIGHT + 59 * MINUTE, busy)('A', 'Station D');
+    };
+
+    test('a few buses of a busy line give no wait, only the count', () => {
+        const few = seen(5);
+        expect(few).toMatchObject({ passages: 5, every_seconds: null, longest_seconds: null, wait_seconds: null });
+        expect(few?.last_passage_at).not.toBeNull();
+        expect(few?.scheduled_seconds).toBeLessThan(130);
+    });
+
+    test('most of the buses are enough', () => {
+        expect(seen(20)).toMatchObject({ passages: 20, every_seconds: 120, wait_seconds: 60 });
+    });
+
+    test('compares only with the time measured so far', () => {
+        expect(isMostlyUnseen(6, 30, 60 * MINUTE)).toBe(true);
+        expect(isMostlyUnseen(6, 30, 20 * MINUTE)).toBe(false);
+        expect(isMostlyUnseen(15, 30, 5 * 60 * MINUTE)).toBe(false);
+        expect(isMostlyUnseen(0, 0, 60 * MINUTE)).toBe(false);
     });
 });
 

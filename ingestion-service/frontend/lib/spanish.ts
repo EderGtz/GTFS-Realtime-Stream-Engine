@@ -357,6 +357,10 @@ export const SPANISH: Readonly<Record<string, string>> = {
         'Sin servicio a esta hora.',
     'Not enough buses to say':
         'Muy pocos autobuses para saberlo',
+    'Most scheduled buses were not seen':
+        'No se vio a la mayoría de los autobuses programados',
+    'They may be on a detour or not running, so the wait cannot be measured.':
+        'Quizá van por un desvío o no están circulando, así que no se puede medir la espera.',
     'A bus every {time}':
         'Un autobús cada {time}',
     'Timetable':

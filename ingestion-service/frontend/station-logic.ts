@@ -12,6 +12,8 @@ const GAP_LIST_LENGTH = 5;
 /** Shorter gaps bother nobody, however far they are from the timetable. */
 const MIN_NOTABLE_GAP_SECONDS = 8 * 60;
 const NOTABLE_RATIO = 2;
+/** The server gives no figures below this many buses. */
+const MIN_PASSAGES = 3;
 const WARM_UP_MS = 55 * 60_000;
 
 type Colors = ReadonlyMap<string, string>;
@@ -29,8 +31,16 @@ function lastBus(direction: FleetDirection, nowMs: number): string {
     return t('{time} ago', { time: minutes(Math.max(0, nowMs - Date.parse(direction.last_passage_at)) / 1000) });
 }
 
+function headlineHtml({ every_seconds: every, passages }: FleetDirection): string {
+    if (every !== null) return `<p class="direction-headline">${t('A bus every {time}', { time: minutes(every) })}</p>`;
+    if (passages < MIN_PASSAGES) return `<p class="direction-headline">${t('Not enough buses to say')}</p>`;
+    return `
+            <p class="direction-headline">${t('Most scheduled buses were not seen')}</p>
+            <p class="empty-note">${t('They may be on a detour or not running, so the wait cannot be measured.')}</p>`;
+}
+
 function directionHtml(direction: FleetDirection, colors: Colors, nowMs: number): string {
-    const { line, toward, every_seconds: every, longest_seconds: longest, wait_seconds: wait, scheduled_seconds: scheduled } = direction;
+    const { line, toward, longest_seconds: longest, wait_seconds: wait, scheduled_seconds: scheduled } = direction;
     if (scheduled === null && direction.passages === 0) {
         return `
         <section class="direction">
@@ -41,16 +51,13 @@ function directionHtml(direction: FleetDirection, colors: Colors, nowMs: number)
             <p class="empty-note">${t('No service at this hour.')}</p>
         </section>`;
     }
-    const headline = every === null
-        ? t('Not enough buses to say')
-        : t('A bus every {time}', { time: minutes(every) });
     return `
         <section class="direction">
             <div class="direction-heading">
                 ${lineBadge(line, colors.get(line) ?? '')}
                 <h3>${t('To {destination}', { destination: escapeHtml(toward) })}</h3>
             </div>
-            <p class="direction-headline">${headline}</p>
+            ${headlineHtml(direction)}
             <dl class="facts">
                 ${row(t('Timetable'), scheduled === null ? t('no service at this hour') : t('every {time}', { time: minutes(scheduled) }))}
                 ${wait === null ? '' : row(t('Average wait'), minutes(wait))}

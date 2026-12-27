@@ -34,6 +34,15 @@ describe('station view', () => {
         expect(stationHtml(station('A', [none]), COLORS, NOW)).toContain('No service at this hour');
     });
 
+    test('explains a missing wait when most scheduled buses were not seen', () => {
+        const unseen = direction({ passages: 4, every_seconds: null, longest_seconds: null, wait_seconds: null });
+        const html = stationHtml(station('A', [unseen]), COLORS, NOW);
+        expect(html).toContain('Most scheduled buses were not seen');
+        expect(html).toContain('detour');
+        expect(html).not.toContain('Average wait');
+        expect(gapsHtml([station('A', [unseen]), station('B', [direction({ longest_seconds: 200 })])], COLORS)).toContain('Nothing far');
+    });
+
     test('says for how long it has been measuring', () => {
         const note = (minutesAgo: number) => measuringNote({ measured_since: new Date(NOW - minutesAgo * 60_000).toISOString(), measured_at: new Date(NOW).toISOString() });
         expect(note(0)).toContain('just started');

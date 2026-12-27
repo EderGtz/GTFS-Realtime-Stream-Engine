@@ -61,7 +61,7 @@ export interface FleetDirection {
     line: string;
     /** Final stops of the routes that leave from here. */
     toward: string;
-    /** Buses seen leaving. The figures are null below 3, too few to judge. */
+    /** Buses seen leaving. The figures are null below 3, or below half of the timetable. */
     passages: number;
     every_seconds: number | null;
     longest_seconds: number | null;
