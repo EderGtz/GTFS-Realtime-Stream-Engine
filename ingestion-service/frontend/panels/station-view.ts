@@ -27,7 +27,7 @@ export interface StationView {
     update(data: FleetStations, colors: ReadonlyMap<string, string>): void;
 }
 
-export function initStationView(map: LeafletMap, animate: boolean): StationView {
+export function initStationView(map: LeafletMap, animate: boolean, onOpen: (station: FleetStation) => void): StationView {
     const view = mustGetElement<HTMLElement>('station-view');
     const overview = mustGetElement<HTMLElement>('overview');
     const input = mustGetElement<HTMLInputElement>('station-input');
@@ -70,6 +70,7 @@ export function initStationView(map: LeafletMap, animate: boolean): StationView 
         const title = mustGetElement<HTMLElement>('station-title');
         title.focus({ preventScroll: true });
         title.scrollIntoView({ block: 'nearest' });
+        onOpen(station);
     }
 
     function drawMarkers(stations: FleetStation[]): void {

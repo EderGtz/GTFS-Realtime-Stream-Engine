@@ -60,6 +60,10 @@
             </div>
 
             <div id="overview">
+                <section id="zones-section" aria-labelledby="zones-list-title" hidden>
+                    <h2 id="zones-list-title"></h2>
+                    <ul id="zones-list" class="list"></ul>
+                </section>
                 <section aria-labelledby="gaps-title">
                     <h2 id="gaps-title">Longest gaps in the last hour</h2>
                     <ul id="gaps-list" class="list"><li class="empty-note">Loading</li></ul>
@@ -75,6 +79,24 @@
     </aside>
 
     <main id="map" aria-label="Map of buses"></main>
+
+    <div class="zones">
+        <button type="button" id="zones-toggle" class="zones-toggle" aria-expanded="false" aria-controls="zones-card" hidden>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h14v14H3zM3 8l6 2 3-7M9 10l1 7M9 10l8 2"/></svg>
+            Zones
+        </button>
+        <section id="zones-card" class="zones-card" aria-labelledby="zones-title" hidden>
+            <div class="segmented" role="group" aria-label="What the zones show">
+                <button type="button" data-zone-mode="wait" aria-pressed="true">Wait</button>
+                <button type="button" data-zone-mode="near" aria-pressed="false">Nearest</button>
+                <button type="button" data-zone-mode="far" aria-pressed="false">Missing</button>
+            </div>
+            <h2 id="zones-title"></h2>
+            <div id="zones-answer" class="zones-answer"></div>
+            <ul id="zones-legend" class="zones-legend"></ul>
+            <p id="zones-note" class="empty-note"></p>
+        </section>
+    </div>
 
     <dialog id="info-panel" aria-labelledby="info-title">
         <div class="dialog-body">
@@ -94,6 +116,9 @@
             <h3>How often a bus passes</h3>
             <p>Zoom in and press a station, or search for it. The feed does not say when a bus reaches a station, so that moment is worked out from two consecutive positions along its route, usually 30 seconds apart. The figures cover the last hour at most.</p>
             <p>The average wait is longer than half the gap when buses come bunched, because more people arrive during the long gaps.</p>
+
+            <h3>Zones</h3>
+            <p>Each zone is the part of the city that has that station closest. Distances are in a straight line, and the walk adds 30% for the streets. The areas without a station leave out the Metro and every other service, so they are clues and not a plan.</p>
 
             <h3>What is missing</h3>
             <p>Delays: the feed does not say which trip each bus is making, so it cannot be compared with the timetable. Buses without a route, which are usually parked, are left out.</p>

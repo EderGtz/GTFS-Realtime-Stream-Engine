@@ -417,4 +417,56 @@ export const SPANISH: Readonly<Record<string, string>> = {
         'por hora',
     'P95':
         'P95',
+    'Zones':
+        'Zonas',
+    'What the zones show':
+        'Qué muestran las zonas',
+    'Wait':
+        'Espera',
+    'Nearest':
+        'Más cercana',
+    'Missing':
+        'Faltantes',
+    'Each zone is the part of the city that has that station closest. Distances are in a straight line, and the walk adds 30% for the streets. The areas without a station leave out the Metro and every other service, so they are clues and not a plan.':
+        'Cada zona es la parte de la ciudad que tiene más cerca esa estación. Las distancias son en línea recta, y la caminata suma un 30% por las calles. Los huecos sin estación no toman en cuenta el Metro ni otros servicios, así que son pistas y no un plan.',
+    'Where do riders wait the most?':
+        '¿Dónde se espera más?',
+    'Which station is closest?':
+        '¿Cuál estación queda más cerca?',
+    'Where are stations missing?':
+        '¿Dónde faltan estaciones?',
+    'Circle with no station inside':
+        'Círculo sin ninguna estación adentro',
+    'Up to {to} min':
+        'Hasta {to} min',
+    'Over {from} min':
+        'Más de {from} min',
+    '{from} to {to} min':
+        '{from} a {to} min',
+    'Not measured':
+        'Sin medir',
+    'The wait cannot be measured: too few buses were seen, maybe because of a detour.':
+        'No se puede medir la espera: se vieron muy pocos autobuses, quizá por un desvío.',
+    'Average wait: {wait}. By the timetable: {planned}.':
+        'Espera promedio: {wait}. Según el horario: {planned}.',
+    'From {best} to {worst}, depending on the line and direction.':
+        'De {best} a {worst}, según la línea y el sentido.',
+    'From {best} to {worst}, depending on the direction.':
+        'De {best} a {worst}, según el sentido.',
+    '{distance} away, about {walk} min on foot.':
+        'A {distance}, unos {walk} min caminando.',
+    'Too far for most people to walk.':
+        'Está lejos para llegar a pie.',
+    'See {station}':
+        'Ver {station}',
+    'Near {station}':
+        'Cerca de {station}',
+    'Move the pointer over the map. A click keeps the point, and another one releases it.':
+        'Mueve el cursor por el mapa. Con un clic fijas el punto, y con otro lo sueltas.',
+    'Tap the map to choose a point.':
+        'Toca el mapa para elegir un punto.',
+    'Longest average waits':
+        'Donde más se espera',
+    'Largest areas without a station':
+        'Los huecos más grandes sin estación',
 };

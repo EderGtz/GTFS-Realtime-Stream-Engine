@@ -19,6 +19,7 @@ import { initInfoToggle } from './panels/info-toggle.js';
 import { initRouteLines } from './panels/route-lines.js';
 import { initSheet, setSheetExpanded } from './panels/sheet.js';
 import { initStationView } from './panels/station-view.js';
+import { initZones } from './panels/zones.js';
 
 initLanguage();
 
@@ -50,7 +51,8 @@ mutedTileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
 
 initSymbols(map);
 const routeLines = initRouteLines(map, async () => lines);
-const stationView = initStationView(map, animate);
+const zones = initZones(map, animate);
+const stationView = initStationView(map, animate, ({ position }) => { zones.pin(position); });
 const busLayer = L.layerGroup().addTo(map);
 
 function updateDetailLevel(): void {
@@ -147,6 +149,8 @@ document.addEventListener('click', (event) => {
     const id = event.target.closest<HTMLElement>('[data-focus-vehicle]')?.dataset['focusVehicle'];
     const bus = id ? buses.get(id) : undefined;
     if (!bus) return;
+    // The zones hide the buses.
+    zones.close();
     selectedLine = null;
     applySelection();
     renderLegend();
@@ -168,7 +172,10 @@ async function refresh(): Promise<void> {
         render(snapshot);
         // The map is still useful without the stations.
         fetchFleetStations(AGENCY_ID)
-            .then((stations) => { stationView.update(stations, colors); })
+            .then((stations) => {
+                stationView.update(stations, colors);
+                zones.update(stations, colors);
+            })
             .catch((err: unknown) => { console.error('Stations did not load:', err); });
     } catch (err) {
         console.error('Failed to refresh:', err);

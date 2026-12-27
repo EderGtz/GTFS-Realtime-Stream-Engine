@@ -439,3 +439,51 @@ button .line-badge { stroke: none; }
     #sidebar:not(.is-expanded) .legend--lines { grid-template-columns: repeat(auto-fit, minmax(40px, 1fr)); }
     .sign-links { margin-bottom: 0; }
 }
+
+/* ── Zones around each station ────────────────────────────────── */
+/* Under the route lines. */
+.zones-pane { z-index: 340; pointer-events: none; }
+.is-zones .bus, .is-zones .bunching { display: none; }
+.is-zones.is-far .station:not(.is-open) { display: inline; }
+.is-zones.is-far .station:not(.is-open) .shape { r: 2.5px; stroke-width: 1px; fill: var(--ink); stroke: var(--paper); }
+/* From afar the stations cover the map: a tap is for the zone. */
+#map.is-zones.is-far .symbols-pane .leaflet-interactive { pointer-events: none; }
+.zones {
+    position: fixed; z-index: 5; top: var(--space-3); left: calc(var(--sidebar-width) + var(--space-3));
+    display: grid; justify-items: start; gap: var(--space-2); width: 300px; pointer-events: none;
+}
+.zones > * { pointer-events: auto; }
+.zones-toggle, .zones-card { background: var(--paper); border: 1px solid var(--control-border); border-radius: var(--radius); }
+.zones-toggle { display: flex; align-items: center; gap: var(--space-2); min-height: 44px; padding: 0 var(--space-3); font-weight: 600; }
+.zones-toggle:hover { background: var(--paper-sunken); }
+.zones-toggle[aria-expanded='true'] { background: var(--ink); color: var(--paper); }
+.zones-card { display: grid; gap: var(--space-2); width: 100%; max-height: calc(100dvh - 96px); padding: var(--space-3); overflow-y: auto; }
+.zones-card .segmented button { flex: 1; }
+/* Steady, so the legend does not jump while the pointer moves. */
+.zones-answer { min-height: 112px; }
+.zones-place { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); margin-bottom: var(--space-1); }
+.zones-answer .text-button { display: flex; text-align: left; }
+.zones-legend { display: grid; grid-template-columns: 1fr 1fr; gap: 2px var(--space-3); font-size: var(--text-xs); }
+.zones-legend li { display: flex; align-items: center; gap: var(--space-2); }
+.zones-legend li:only-child { grid-column: 1 / -1; }
+.zone-swatch { flex: none; width: 22px; height: 14px; }
+.zones-legend:empty, #zones-note:empty { display: none; }
+#zones-note { font-size: var(--text-xs); }
+.zone-number { min-width: 1.25rem; color: var(--ink-soft); text-align: right; }
+#map .zone-spot {
+    display: grid; place-content: center; border: 2px solid #e76624; border-radius: 50%;
+    background: var(--paper); font: 600 var(--text-xs) var(--font);
+}
+@media (max-width: 760px) {
+    /* The attribution of the map is above, on the right. */
+    .zones { top: 28px; left: var(--space-2); width: calc(100vw - 2 * var(--space-2)); }
+    .zones-card { max-height: calc(100dvh - var(--sheet-peek) - 90px); padding: var(--space-2) var(--space-3); gap: var(--space-1); }
+    /* The pressed button already says it, and the map needs the room. */
+    .zones-card h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .zones-answer { min-height: 0; font-size: var(--text-xs); line-height: 1.35; }
+    .zones-answer .text-button { min-height: 28px; }
+    .zones-legend { grid-template-columns: repeat(3, auto); gap: 0 var(--space-2); font-size: 0.75rem; }
+    .zones-legend li { gap: var(--space-1); }
+    .zone-swatch { width: 16px; height: 10px; }
+    #zones-note { display: none; }
+}
