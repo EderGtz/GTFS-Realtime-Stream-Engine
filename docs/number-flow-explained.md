@@ -111,7 +111,7 @@ With windows processing every 60 seconds and a 3-minute lookback, roughly 3 wind
 
 The accumulated numbers are lower than a naive `per_window × 3` because:
 
-- **Deviations**: MongoDB upserts on `(vehicle_id, trip_id, stop_sequence, kind)`. The same vehicle arriving at the same stop across multiple windows is ONE document, not three. The dedup is persistent (database-level), not just in-memory.
+- **Deviations**: MongoDB upserts on `(agency_id, vehicle_id, trip_id, stop_sequence, kind, scheduled_at)`. The same vehicle arriving at the same stop across multiple windows is ONE document, not three. The dedup is persistent (database-level), not just in-memory.
 - **Bunching**: many of the 20 actions per window are `"update"` actions that modify an existing document's `end_time` rather than inserting a new one. And events whose `end_time` falls outside the 3-minute window are excluded from the API response.
 
 ## Summary Table

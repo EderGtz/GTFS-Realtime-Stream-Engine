@@ -23,7 +23,7 @@ To safely support the at-least-once delivery model without duplicating data, all
 *   **Bunching Events Key:** `agency_id`, `route_id`, `direction_id`, `vehicle_a`, `vehicle_b`, `start_time`
 *   **Schedule Deviations Key:** `agency_id`, `vehicle_id`, `trip_id`, `stop_sequence`, `kind`, `scheduled_at`
 
-If Kafka redelivers a previously processed window, MongoDB will attempt the upsert again, recognize the existing natural key, and overwrite the document in place with identical data. Duplicate metric documents will not be created.
+If Kafka redelivers a previously processed window, MongoDB will attempt the upsert again, and recognize the existing natural key. A bunching event is updated in place. A schedule deviation is left as it was first written (`$setOnInsert`), so a vehicle that is still at the stop after a restart does not replace its real arrival with a later one. Duplicate metric documents will not be created.
 
 ## 3. Database Atomicity
 

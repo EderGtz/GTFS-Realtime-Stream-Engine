@@ -167,7 +167,7 @@ If the persist fails:
 5. When the backoff expires, the queue is written oldest first, before the current window. If a queued write fails again, the consumer goes back into backoff and nothing is committed.
 6. Once the queue is empty and the current window is persisted, the offset is committed and the backoff resets.
 
-The commit waits for an empty queue because `consumer.commit()` commits the consumer's current position: committing while older windows are still unwritten would skip them permanently. A window that already reached the sink once is retried with `is_retry=True`. The sink then repeats only the idempotent MongoDB write; the hourly PostgreSQL accumulation and the alert counters already ran on the first attempt and are not repeated.
+The commit waits for an empty queue because `consumer.commit()` commits the consumer's current position: committing while older windows are still unwritten would skip them permanently. A window that already reached the sink once is retried with `is_retry=True`. The sink then repeats only the idempotent MongoDB write; the alert counters already ran on the first attempt and are not repeated. The hourly PostgreSQL history needs no such care: each closed hour is recomputed from MongoDB (`db/hourly_history.py`), so writing it again gives the same rows.
 
 The queue is bounded at `MAX_PENDING_WINDOWS` (360 windows, about 6 hours). Past that, the oldest window is dropped from memory with an error log; since its offset was never committed, a restart replays it from Kafka.
 
