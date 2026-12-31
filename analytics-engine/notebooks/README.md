@@ -22,6 +22,8 @@ The notebooks are organized into two distinct directories: `exploratory/` and `f
 
 6. **`06_station_zones.ipynb`**: Answer "Which part of the city does each station serve?". Divides Mexico City in Voronoi zones, one per Metrobús station, to see the closest one, where riders wait the most and where stations are far. To see it on a map: `uv run python notebooks/final/station_zones.py`.
 
+7. **`07_what_is_normal.ipynb`**: Answer "Is this route doing worse than it usually does?". Uses 12 weeks of the hourly history to decide what to compare with (same route and hour, weekdays apart from weekends, 8 weeks) and when to warn (worse than 9 of every 10 hours like this one). Both live maps follow it.
+
 **Running them:** open them from `final/` with `uv run jupyter lab`. The first run downloads the timetable that was valid on the day of each capture (`timetable.py`), because the current one no longer has those trips. Notebook 01 is different: it captures from the local Kafka and **overwrites the N3 sample**, so do not run it to only read the results. To undo it: `git restore telemetry_sample_N3.*`.
 
 ---
