@@ -279,6 +279,19 @@ class TestComputeArrivalDeviations:
         results = compute_arrival_deviations(dwell_pings, lookup)
         assert results == []
 
+    def test_waiting_at_the_first_stop_is_not_early(self, dwell_pings):
+        # Notebook 03, Section E: vehicles come to the origin ahead of time.
+        lookup = {
+            ("t1", 5): ScheduledStopTime(
+                trip_id="t1",
+                stop_sequence=5,
+                arrival_time=10 * 3600 + 12 * 60,
+                departure_time=10 * 3600 + 12 * 60,
+                is_first=True,
+            ),
+        }
+        assert compute_arrival_deviations(dwell_pings, lookup) == []
+
     def test_skips_stops_missing_from_the_static_schedule(self, dwell_pings):
         # Simulates a Shuttle-Generic*/no-schedule trip -- notebook 02 confirmed
         # these have no stop_times.txt entry to match against.

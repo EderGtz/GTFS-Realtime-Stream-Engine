@@ -58,6 +58,7 @@ class ScheduledStopTime:
     departure_time: int | None  # seconds since midnight; None = no departure scheduled
     stop_id: str | None = None  # needed for location enrichment (2dsphere index)
     scheduled_headway: int | None = None  # seconds since the previous trip there
+    is_first: bool = False  # first stop of its trip
 
 
 @dataclass(frozen=True)
@@ -289,6 +290,10 @@ def compute_arrival_deviations(
     Trip-origin stops typically have none (only departure_time) and are intentionally
     left to compute_departure_deviations() instead of being forced through a fallback
     field that would misrepresent scheduled dwell as lateness.
+
+    The first stop of a trip is left out too, also when it has an arrival_time: a
+    vehicle comes there minutes ahead to wait for its departure, which is not early
+    (notebook 03, and notebook 07, Section E).
     """
     first_arrivals = collapse_to_first_arrival(pings)
     results: list[DeviationResult] = []
@@ -300,7 +305,7 @@ def compute_arrival_deviations(
 
         key = (trip_id, stop_sequence)
         scheduled = stop_times_lookup.get(key)
-        if scheduled is None or scheduled.arrival_time is None:
+        if scheduled is None or scheduled.arrival_time is None or scheduled.is_first:
             continue
 
         actual_local = cast(pd.Timestamp, row.timestamp_local)

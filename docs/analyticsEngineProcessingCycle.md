@@ -102,7 +102,7 @@ pings["lon"] = pings["location"].apply(lambda loc: loc["coordinates"][0] ...)
 
 The engine computes **arrival deviations only** — departure deviations are currently disabled.
 
-**Why arrival-only:** `compute_arrival_deviations()` uses a validated first-arrival collapsing technique (explored in notebook 03, Section E): repeated `STOPPED_AT` pings for the same `(vehicle, trip, stop_sequence)` are collapsed to the earliest observed timestamp, preventing long dwell times from inflating the apparent lateness.
+**Why arrival-only:** `compute_arrival_deviations()` uses a validated first-arrival collapsing technique (explored in notebook 03, Section E): repeated `STOPPED_AT` pings for the same `(vehicle, trip, stop_sequence)` are collapsed to the earliest observed timestamp, preventing long dwell times from inflating the apparent lateness. The first stop of each trip is left out: vehicles come there ahead of time to wait for their departure, and that is not early.
 
 `compute_departure_deviations()` uses the opposite heuristic — the **last** `STOPPED_AT` ping before a vehicle transitions away — but this technique was never validated against real data. It is disabled pending the same empirical check that arrival collapsing received. The comment in `_process_window` documents the three steps needed to re-enable it.
 

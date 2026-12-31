@@ -458,6 +458,8 @@ class GtfsStaticData:
         has_headway = "scheduled_headway" in stop_times_df.columns
         # Headways repeat a lot: one shared int each, instead of a million.
         shared_headways: dict[int, int] = {}
+        # Trips do not have to begin at 1.
+        first_stops = stop_times_df.groupby("trip_id")["stop_sequence"].min().to_dict()
 
         for row in stop_times_df.itertuples():
             trip_id = str(row.trip_id)
@@ -496,6 +498,7 @@ class GtfsStaticData:
                 departure_time=departure_time,
                 stop_id=stop_id,
                 scheduled_headway=headway,
+                is_first=stop_sequence == first_stops[row.trip_id],
             )
         return lookup
 

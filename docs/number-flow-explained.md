@@ -66,7 +66,7 @@ So the DataFrame processed each window contains:
 
 From those 4403 pings, schedule deviations are computed as follows:
 
-1. **Filter**: exclude pings with no `stop_id` (shuttle/generic trips with no schedule).
+1. **Filter**: exclude pings with no `stop_id` (shuttle/generic trips with no schedule), and arrivals at the first stop of a trip, where vehicles wait for their departure.
 2. **Collapse**: multiple `STOPPED_AT` pings for the same `(vehicle_id, trip_id, stop_sequence)` become one first-arrival observation (`collapse_to_first_arrival`).
 3. **Match**: each arrival is looked up against `stop_times.txt` to get the scheduled time.
 4. **Threshold**: deviations beyond ±30 minutes are rejected as ghost-shift outliers.

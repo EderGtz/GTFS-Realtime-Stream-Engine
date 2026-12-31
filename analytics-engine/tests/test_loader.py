@@ -127,6 +127,21 @@ class TestLoad:
         assert entry.arrival_time == 8 * 3600 + 5 * 60  # 08:05:00 in seconds
         assert entry.departure_time == 8 * 3600 + 5 * 60 + 30  # 08:05:30 in seconds
 
+    def test_knows_the_first_stop_of_each_trip(self, gtfs_dir):
+        # Sequences may begin at any number.
+        stop_times = pd.read_csv(gtfs_dir / "stop_times.txt")
+        stop_times["stop_sequence"] += 9
+        stop_times.to_csv(gtfs_dir / "stop_times.txt", index=False)
+        data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
+        data.load()
+
+        first = {key: stop.is_first for key, stop in data.stop_times_lookup.items()}
+        assert first == {
+            ("12345678", 10): True,
+            ("12345678", 11): False,
+            ("ADDED-1584904727", 10): True,
+        }
+
     def test_stop_id_is_loaded_from_stop_times(self, gtfs_dir):
         """stop_id is needed for location enrichment (2dsphere index)."""
         data = GtfsStaticData(gtfs_dir, timezone="America/New_York")
