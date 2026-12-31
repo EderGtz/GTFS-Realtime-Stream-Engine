@@ -177,8 +177,8 @@ export const SPANISH: Readonly<Record<string, string>> = {
         'Sobre los datos',
     'This is a personal, non-profit project, not an official site.':
         'Este es un proyecto personal sin fines de lucro, no un sitio oficial.',
-    'The figures are not official. Only the latest positions are kept.':
-        'Las cifras no son oficiales. Solo se guardan las posiciones más recientes.',
+    'The figures are not official. Only the latest positions are kept, and the average wait of each hour at each station, to know what is usual.':
+        'Las cifras no son oficiales. Solo se guardan las posiciones más recientes, y la espera promedio de cada hora en cada estación, para saber qué es lo normal.',
     'just now':
         '0s',
     'Offline, retrying':
@@ -469,4 +469,26 @@ export const SPANISH: Readonly<Record<string, string>> = {
         'Donde más se espera',
     'Largest areas without a station':
         'Los huecos más grandes sin estación',
+    'Worse than usual':
+        'Peor de lo normal',
+    'Average distance from the timetable in the last hour, against the same hour on other days.':
+        'Diferencia promedio con el horario en la última hora, comparada con la misma hora de otros días.',
+    '{now} min, usual {usual}':
+        '{now} min, normal {usual}',
+    'Last hour':
+        'Última hora',
+    'As usual, or better':
+        'Como siempre, o mejor',
+    'Off the timetable by {now} on average. On a weekday at this hour, {usual} is usual.':
+        'Se aparta del horario {now} en promedio. Entre semana, a esta hora, lo normal es {usual}.',
+    'Off the timetable by {now} on average. On a weekend at this hour, {usual} is usual.':
+        'Se aparta del horario {now} en promedio. En fin de semana, a esta hora, lo normal es {usual}.',
+    'Usual wait at this hour':
+        'Espera normal a esta hora',
+    '{time}, now it is worse':
+        '{time}, ahora está peor',
+    'Worse than usual: at this hour it is {usual}.':
+        'Peor de lo normal: a esta hora suele ser de {usual}.',
+    'Usual at this hour: {usual}.':
+        'Lo normal a esta hora: {usual}.',
 };

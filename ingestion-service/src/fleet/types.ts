@@ -3,6 +3,8 @@
 /** [latitude, longitude] */
 export type LatLon = [number, number];
 
+export type Heading = 'N' | 'S' | 'E' | 'W';
+
 export interface FleetLine {
     id: string;
     /** Six hexadecimal digits, checked when the static feed is read. */
@@ -61,6 +63,8 @@ export interface FleetDirection {
     line: string;
     /** Final stops of the routes that leave from here. */
     toward: string;
+    /** Direction of travel. Unlike the final stops, it does not change with the timetable. */
+    heading: Heading;
     /** Buses seen leaving. The figures are null below 3, or below half of the timetable. */
     passages: number;
     every_seconds: number | null;
@@ -69,6 +73,8 @@ export interface FleetDirection {
     wait_seconds: number | null;
     /** From the timetable. Null when it has no service at this hour. */
     scheduled_seconds: number | null;
+    /** The wait at this hour on other days. Null until there are enough of them. */
+    usual: { wait_seconds: number; is_worse: boolean } | null;
     last_passage_at: string | null;
 }
 

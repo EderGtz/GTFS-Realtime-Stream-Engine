@@ -8,6 +8,7 @@ import { logger } from '../utils/logger.js';
 import { createHealthcheck, type Healthcheck } from '../utils/healthcheck.js';
 import { createSnapshotCycle } from '../fleet/poll.js';
 import { createFleetStore } from '../fleet/store.js';
+import { createWaitStore } from '../fleet/wait-store.js';
 import { setupKafka, publishTelemetries } from './producer.js';
 
 const MAX_BACKOFF_MS = 5 * 60_000;
@@ -73,7 +74,8 @@ export function createFeed(connector: Connector, env: NodeJS.ProcessEnv = proces
         poll: connector.delivery === 'pipeline'
             ? () => pollCycle(connector, urls)
             : createSnapshotCycle(
-                connector, urls, async () => decodeFeed(await fetchFeedBuffer(connector, urls)), createFleetStore(),
+                connector, urls, async () => decodeFeed(await fetchFeedBuffer(connector, urls)),
+                createFleetStore(), createWaitStore(),
             ),
         healthcheck: createHealthcheck(pingUrl),
     };

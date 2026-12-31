@@ -12,6 +12,7 @@ import { createRoutePerformanceRouter } from './routes/routePerformance.js';
 import { createRouteHistoryRouter } from './routes/routeHistory.js';
 import { AGENCY_ID_PATTERN, createFleetRouter } from './routes/fleet.js';
 import { createRouteShapesRouter } from './routes/routeShapes.js';
+import { createRouteComparisonRouter } from './routes/routeComparison.js';
 import { createRouteResolver } from './routeCatalog.js';
 import { logger } from '../utils/logger.js';
 import type { ApiCollections } from '../db/connection.js';
@@ -111,6 +112,10 @@ export function createApp(collections?: ApiCollections, pgPool?: pg.Pool, proxyH
     // History route — only when PostgreSQL pool is available
     if (pgPool) {
         app.use('/v1', createRouteHistoryRouter(pgPool, resolveRoute));
+    }
+
+    if (collections && pgPool) {
+        app.use('/v1', createRouteComparisonRouter(collections, pgPool));
     }
 
     app.use('/v1', (_req, res) => {

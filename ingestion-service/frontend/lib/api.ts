@@ -14,6 +14,7 @@
 import type {
     LiveResponse,
     PipelineStatusResponse,
+    RouteComparisonResponse,
     RouteHistoryResponse,
     RoutePerformanceResponse,
 } from '../../src/api/types.js';
@@ -62,6 +63,10 @@ export function fetchFleetStations(agencyId: string): Promise<FleetStations> {
 
 export function fetchRouteShapes(): Promise<FleetLines> {
     return getJson('/v1/routes/shapes');
+}
+
+export function fetchRouteComparison(): Promise<RouteComparisonResponse> {
+    return getJson('/v1/routes/comparison');
 }
 
 export function fetchFleetLines(agencyId: string): Promise<FleetLines> {

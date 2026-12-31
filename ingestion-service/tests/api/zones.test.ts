@@ -17,7 +17,7 @@ const STEP = 0.02;
 function direction(overrides: Partial<FleetDirection> = {}): FleetDirection {
     return {
         line: '1', toward: 'North', passages: 20, every_seconds: 200, longest_seconds: 400, wait_seconds: 120,
-        scheduled_seconds: 180, last_passage_at: null, ...overrides,
+        scheduled_seconds: 180, heading: 'N', usual: null, last_passage_at: null, ...overrides,
     };
 }
 
@@ -106,7 +106,7 @@ describe('zones', () => {
         const directions = [60, 300, null, 90].map((wait) => direction({ wait_seconds: wait }));
         const unknown = station('X', others.at(-1)!.position, [direction({ wait_seconds: null })]);
         const { places } = mustBuild([{ ...first!, directions }, ...others.slice(0, -1), unknown]);
-        expect(places[0]!.wait).toEqual({ seconds: 90, plannedSeconds: 90, bestSeconds: 60, worstSeconds: 300 });
+        expect(places[0]!.wait).toEqual({ seconds: 90, plannedSeconds: 90, bestSeconds: 60, worstSeconds: 300, usual: null });
         expect(places.at(-1)!.wait).toBeNull();
     });
 

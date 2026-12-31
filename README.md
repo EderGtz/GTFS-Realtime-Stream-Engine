@@ -116,7 +116,7 @@ see [`docs/archive-consumer.md`](docs/archive-consumer.md):
 1. **Ingestion (TypeScript):** Polls MBTA's raw Protobuf feed, decodes, validates, publishes to Kafka.
 2. **Streaming (Kafka, KRaft mode):** Single broker, 4 partitions, decouples high-frequency ingestion from batch analytics.
 3. **Analytics (Python + pandas):** Kafka consumer that joins real-time pings against GTFS-static schedules, computes schedule deviation and bunching detection.
-4. **Storage (MongoDB + PostgreSQL):** MongoDB holds the live layer (idempotent upserts with unique natural-key indexes, 2dsphere geospatial index for the map); PostgreSQL holds hourly history (`route_hourly_stats`).
+4. **Storage (MongoDB + PostgreSQL):** MongoDB holds the live layer (idempotent upserts with unique natural-key indexes, 2dsphere geospatial index for the map); PostgreSQL holds hourly history (`route_hourly_stats` for the routes, `station_hourly_waits` for the Metrobús stations), which also tells when a route or a station is worse than usual.
 5. **Serving API (Express):** REST endpoint exposing computed metrics, served alongside a Leaflet map.
 6. **Archive (Go):** Independent second consumer group (`archive-group`) writing raw messages verbatim to NDJSON.gz — [`docs/archive-consumer.md`](docs/archive-consumer.md).
 

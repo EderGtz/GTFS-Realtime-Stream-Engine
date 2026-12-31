@@ -21,7 +21,7 @@ import {
     updateBunchingMarkers,
     updateDelayMarkers,
 } from './map-logic.js';
-import { fetchLiveData, fetchPipelineStatus, fetchRouteShapes } from './lib/api.js';
+import { fetchLiveData, fetchPipelineStatus, fetchRouteComparison, fetchRouteShapes } from './lib/api.js';
 import { initLanguage } from './lib/i18n.js';
 import { mutedTileLayer } from './lib/muted-tiles.js';
 import { initSymbols } from './lib/symbol-marker.js';
@@ -34,6 +34,7 @@ import {
     startFreshnessTimer,
 } from './panels/freshness.js';
 import { initCitySwitch } from './panels/city-switch.js';
+import { initComparison } from './panels/comparison.js';
 import { initInfoToggle } from './panels/info-toggle.js';
 import { renderLoadError, renderOverview } from './panels/overview.js';
 import { initRouteLines } from './panels/route-lines.js';
@@ -108,11 +109,13 @@ void initCitySwitch('/map');
 routeLines.load().catch((err: unknown) => { console.error('Route lines did not load:', err); });
 initSheet();
 initSeverityFilter();
+const comparison = initComparison();
 const routeView = initRouteSearch({
     onOpen(routeId) {
         map.closePopup();
         setSeverityFilter(null);
         routeLines.highlight(routeId);
+        comparison.showRoute(routeId);
         const positions = routePositions(routeId);
         if (positions.length === 0) return;
         map.fitBounds(L.latLngBounds(positions), {
@@ -123,6 +126,7 @@ const routeView = initRouteSearch({
     },
     onClose() {
         routeLines.highlight(null);
+        comparison.showRoute(null);
         map.setView(MAP_CENTER, homeZoom(), { animate });
     },
 });
@@ -175,6 +179,11 @@ async function refresh(): Promise<void> {
         renderOverview(uniqueDelays, live.bunching, new Set(positions.keys()), currentFreshness().state);
         hasLoaded = true;
         void routeView.refresh();
+        // The map is complete without it.
+        void fetchRouteComparison().then(comparison.update, (err: unknown) => {
+            console.error('The comparison did not load:', err);
+            comparison.update(null);
+        });
     } catch (err) {
         console.error('Failed to refresh:', err);
         markOffline();

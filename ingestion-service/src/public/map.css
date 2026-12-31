@@ -112,7 +112,9 @@ button svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke
     color: var(--link); font-weight: 500;
 }
 .text-button:hover { text-decoration: underline; }
-.empty-note { color: var(--ink-soft); }
+.empty-note, .section-note { color: var(--ink-soft); }
+.section-note { font-size: var(--text-xs); }
+.comparison { font-weight: 600; }
 
 /* ── Sidebar ──────────────────────────────────────────────────── */
 #sidebar { overflow-y: auto; scrollbar-width: thin; border-right: 1px solid var(--rule); }

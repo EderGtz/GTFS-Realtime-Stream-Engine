@@ -2,7 +2,7 @@ import type AdmZip from 'adm-zip';
 import { distanceMeters, roundPosition } from './geo.js';
 import { headingAt, orientPath, type RoutePath } from './path.js';
 import { previousDate, servicesOn, type ServiceDay } from './service-day.js';
-import type { LatLon } from './types.js';
+import type { Heading, LatLon } from './types.js';
 import { readRows, visitRows, type Row } from './zip.js';
 
 /** Stations are drawn beside the avenue, not on the shape. */
@@ -33,6 +33,7 @@ export interface Platform {
     stationId: string;
     line: string;
     toward: string;
+    heading: Heading;
     /** Departures in the timetable, by hour slot. */
     scheduled: number[];
 }
@@ -63,6 +64,12 @@ interface Trip {
     routeId: string;
     runsToday: boolean;
     runsYesterday: boolean;
+}
+
+/** Two platforms of a station go opposite ways, so they never share a letter. */
+function compass([north, east]: [number, number]): Heading {
+    if (Math.abs(north) >= Math.abs(east)) return north >= 0 ? 'N' : 'S';
+    return east > 0 ? 'E' : 'W';
 }
 
 function hourSlots(trip: Trip, departureTime: string): number[] {
@@ -184,7 +191,7 @@ export function readStationNetwork(
             const existing = platforms.get(id);
             if (!existing) {
                 const platform: Platform = {
-                    id, stationId, line, toward: '', scheduled: new Array<number>(HOUR_SLOTS).fill(0),
+                    id, stationId, line, toward: '', heading: compass(heading), scheduled: new Array<number>(HOUR_SLOTS).fill(0),
                 };
                 platforms.set(id, platform);
                 headings.set(id, heading);

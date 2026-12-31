@@ -23,6 +23,12 @@ export const WALK_METERS_PER_MINUTE = 75 / 1.3;
 const CIRCLE_SIDES = 64;
 const SPOT_COUNT = 10;
 
+/** The same hour on other days. */
+export interface UsualWait {
+    seconds: number;
+    isWorse: boolean;
+}
+
 export interface Place {
     name: string;
     lines: string[];
@@ -30,7 +36,7 @@ export interface Place {
     /** More than one where several lines meet. */
     stations: { id: string; name: string }[];
     /** Null when no direction could be measured. */
-    wait: { seconds: number; plannedSeconds: number; bestSeconds: number; worstSeconds: number } | null;
+    wait: { seconds: number; plannedSeconds: number; bestSeconds: number; worstSeconds: number; usual: UsualWait | null } | null;
     /** Its zone, up to the outline of the network. */
     zone: LatLon[];
     /** The part of its zone that is close enough to walk. */
@@ -113,6 +119,18 @@ export function placeName(names: string[]): string {
     return plain.includes(shared) || shared.includes(' ') ? shared : plain.join(' / ');
 }
 
+/** Worse when at least half of its directions are. */
+function placeUsual(stations: FleetStation[]): UsualWait | null {
+    const known = stations.flatMap(({ directions }) => directions).flatMap(({ wait_seconds: wait, scheduled_seconds: scheduled, usual }) => {
+        return wait === null || scheduled === null || !usual ? [] : [usual];
+    });
+    if (known.length === 0) return null;
+    return {
+        seconds: median(known.map(({ wait_seconds: seconds }) => seconds)),
+        isWorse: known.filter(({ is_worse: isWorse }) => isWorse).length * 2 >= known.length,
+    };
+}
+
 /** The middle value of its directions. The server leaves out what it could not measure. */
 function placeWait(stations: FleetStation[]): Place['wait'] {
     const known = stations.flatMap(({ directions }) => directions).flatMap(({ wait_seconds: wait, scheduled_seconds: scheduled }) => {
@@ -126,6 +144,7 @@ function placeWait(stations: FleetStation[]): Place['wait'] {
         plannedSeconds: median(known.map(({ scheduled }) => scheduled / 2)),
         bestSeconds: Math.min(...waits),
         worstSeconds: Math.max(...waits),
+        usual: placeUsual(stations),
     };
 }
 

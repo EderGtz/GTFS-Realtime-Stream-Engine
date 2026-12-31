@@ -184,7 +184,8 @@ describe('createSnapshotCycle', () => {
             saveLines: vi.fn(async () => {}),
             saveStations: vi.fn(async () => {}),
         };
-        const cycle = createSnapshotCycle(connector, urls, async () => entities ?? [entity({ timestamp: String(now / 1000 - 20) })], store, fetchStatic, () => now);
+        const waitStore = { save: vi.fn(async () => {}), usual: vi.fn(async () => { throw new Error('no database'); }) };
+        const cycle = createSnapshotCycle(connector, urls, async () => entities ?? [entity({ timestamp: String(now / 1000 - 20) })], store, waitStore, fetchStatic, () => now);
         return { cycle, saved, store, fetchStatic, setEntities: (next: DecodedVehiclePosition[]) => { entities = next; }, advance: (ms: number) => { now += ms; } };
     }
 

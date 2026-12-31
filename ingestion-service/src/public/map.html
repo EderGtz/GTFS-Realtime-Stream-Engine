@@ -97,6 +97,11 @@
                     <h2 id="worst-title">Furthest behind</h2>
                     <ol id="worst-list" class="list"><li class="empty-note">Loading</li></ol>
                 </section>
+                <section id="worse-section" aria-labelledby="worse-title" hidden>
+                    <h2 id="worse-title">Worse than usual</h2>
+                    <p class="section-note">Average distance from the timetable in the last hour, against the same hour on other days.</p>
+                    <ol id="worse-list" class="list"></ol>
+                </section>
                 <section id="bunching-section" aria-labelledby="bunching-title" hidden>
                     <h2 id="bunching-title">Bunched pairs</h2>
                     <ul id="bunching-list" class="list"></ul>
@@ -116,6 +121,11 @@
                 <section aria-labelledby="route-live-title">
                     <h3 id="route-live-title">Last 3 minutes</h3>
                     <div id="route-live"></div>
+                </section>
+
+                <section id="route-usual-section" aria-labelledby="route-usual-title" hidden>
+                    <h3 id="route-usual-title">Last hour</h3>
+                    <div id="route-usual"></div>
                 </section>
 
                 <section aria-labelledby="route-history-title">

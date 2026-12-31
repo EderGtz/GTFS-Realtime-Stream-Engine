@@ -39,6 +39,12 @@ function headlineHtml({ every_seconds: every, passages }: FleetDirection): strin
             <p class="empty-note">${t('They may be on a detour or not running, so the wait cannot be measured.')}</p>`;
 }
 
+function usualRow({ usual }: FleetDirection): string {
+    if (!usual) return '';
+    const time = minutes(usual.wait_seconds);
+    return row(t('Usual wait at this hour'), usual.is_worse ? t('{time}, now it is worse', { time }) : time);
+}
+
 function directionHtml(direction: FleetDirection, colors: Colors, nowMs: number): string {
     const { line, toward, longest_seconds: longest, wait_seconds: wait, scheduled_seconds: scheduled } = direction;
     if (scheduled === null && direction.passages === 0) {
@@ -61,6 +67,7 @@ function directionHtml(direction: FleetDirection, colors: Colors, nowMs: number)
             <dl class="facts">
                 ${row(t('Timetable'), scheduled === null ? t('no service at this hour') : t('every {time}', { time: minutes(scheduled) }))}
                 ${wait === null ? '' : row(t('Average wait'), minutes(wait))}
+                ${wait === null ? '' : usualRow(direction)}
                 ${longest === null ? '' : row(t('Longest gap'), minutes(longest))}
                 ${row(t('Last bus left'), lastBus(direction, nowMs))}
                 ${row(t('Buses counted'), String(direction.passages))}

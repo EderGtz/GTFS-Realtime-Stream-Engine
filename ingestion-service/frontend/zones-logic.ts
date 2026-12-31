@@ -67,6 +67,10 @@ function waitLines({ wait, lines }: Place): string[] {
     const texts = [t('Average wait: {wait}. By the timetable: {planned}.', {
         wait: waitText(wait.seconds), planned: waitText(wait.plannedSeconds),
     })];
+    if (wait.usual) {
+        const usual = waitText(wait.usual.seconds);
+        texts.push(wait.usual.isWorse ? t('Worse than usual: at this hour it is {usual}.', { usual }) : t('Usual at this hour: {usual}.', { usual }));
+    }
     if (wait.worstSeconds - wait.bestSeconds >= NOTABLE_RANGE_SECONDS) {
         const range = { best: waitText(wait.bestSeconds), worst: waitText(wait.worstSeconds) };
         texts.push(lines.length > 1

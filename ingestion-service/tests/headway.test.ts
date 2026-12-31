@@ -223,6 +223,12 @@ describe('headway', () => {
         expect(measure(ride('a', EIGHT), EIGHT + 70 * MINUTE)('B', 'Station D')).toMatchObject({ passages: 0, last_passage_at: null });
     });
 
+    test('names each direction by where it goes', () => {
+        const at = measure([], EIGHT);
+        expect(at('B', 'Station D')?.heading).toBe('N');
+        expect(at('B', 'Station A')?.heading).toBe('S');
+    });
+
     test('compares with the timetable of the last hour', () => {
         // Two departures between 08:00 and 09:00, seen at 08:59.
         expect(measure([], EIGHT + 59 * MINUTE)('B', 'Station D')?.scheduled_seconds).toBeCloseTo(1831, -1);

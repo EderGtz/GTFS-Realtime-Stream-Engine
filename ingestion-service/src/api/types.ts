@@ -99,6 +99,23 @@ export interface RouteHistoryResponse {
     data_points: HourlyDataPoint[];
 }
 
+/** The last hour of one route against the same hour on other days. */
+export interface RouteComparison {
+    route_id: string;
+    route_long_name: string | null;
+    /** Average distance from the timetable, early or late. */
+    now_seconds: number;
+    usual_seconds: number;
+    is_worse: boolean;
+}
+
+/** Full response shape for GET /v1/routes/comparison. Routes without enough data are left out. */
+export interface RouteComparisonResponse {
+    generated_at: string;
+    is_weekend: boolean;
+    routes: RouteComparison[];
+}
+
 /**
  * Per-window / cumulative ping-matching counts (the   counter, written by
  * analytics-engine's metrics/schedule_deviation.MatchingStats).

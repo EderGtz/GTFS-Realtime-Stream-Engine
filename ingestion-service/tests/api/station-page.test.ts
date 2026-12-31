@@ -13,7 +13,7 @@ const COLORS = new Map([['1', 'D40D0D']]);
 function direction(overrides: Partial<FleetDirection> = {}): FleetDirection {
     return {
         line: '1', toward: 'El Caminero', passages: 12, every_seconds: 290, longest_seconds: 660, wait_seconds: 190,
-        scheduled_seconds: 180, last_passage_at: new Date(NOW - 130_000).toISOString(), ...overrides,
+        scheduled_seconds: 180, heading: 'N', usual: null, last_passage_at: new Date(NOW - 130_000).toISOString(), ...overrides,
     };
 }
 

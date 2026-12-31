@@ -5,3 +5,4 @@
  * FUTURE FIX: take it from the request once the map has a city selector.
  */
 export const AGENCY_ID = 'mbta';
+export const AGENCY_TIMEZONE = 'America/New_York';

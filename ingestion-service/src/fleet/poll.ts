@@ -9,6 +9,8 @@ import { readFleetRoutes, type FleetRoutes } from './routes.js';
 import { localTime } from './service-day.js';
 import type { FleetStore } from './store.js';
 import { newestReport, vehiclesInService } from './vehicles.js';
+import { createWaitHistory } from './wait-history.js';
+import type { WaitStore } from './wait-store.js';
 
 /** One cycle of a feed that only keeps its latest state. */
 export function createSnapshotCycle(
@@ -16,11 +18,13 @@ export function createSnapshotCycle(
     urls: FeedUrlSource,
     fetchEntities: () => Promise<DecodedVehiclePosition[]>,
     store: FleetStore,
+    waitStore: WaitStore,
     fetchStatic: FetchStatic = downloadStatic,
     now: () => number = Date.now,
 ): () => Promise<void> {
     const trackPairs = createPairTracker();
     const headway = createHeadwayTracker();
+    const waitHistory = createWaitHistory(connector, waitStore);
     const today = (): string => localTime(connector.timezone, now()).date;
     let current: FleetRoutes | null = null;
     let refreshAt = 0;
@@ -61,11 +65,13 @@ export function createSnapshotCycle(
         const pairs = trackPairs(vehicles, routes);
         headway.observe(vehicles, network, now());
         const since = headway.measuredSince();
+        const isStopped = newest === null || now() - newest > maxAgeMs;
+        const stations = waitHistory.update(headway.report(network, connector.timezone, now()), !isStopped, now());
         await store.saveStations({
             agency_id: connector.id,
             measured_since: since === null ? null : new Date(since).toISOString(),
             measured_at: new Date(now()).toISOString(),
-            stations: headway.report(network, connector.timezone, now()),
+            stations,
         });
         await store.saveSnapshot({
             agency_id: connector.id,
@@ -80,7 +86,7 @@ export function createSnapshotCycle(
         logger.info('%s: %d of %d vehicles in service, %d pairs.', connector.name, vehicles.length, entities.length, pairs.length);
         // Parked buses report all night, so silence means a stopped feed. Saved
         // first, so the page can say how old it is; failing raises the alert.
-        if (newest === null || now() - newest > maxAgeMs) {
+        if (isStopped) {
             throw new Error(`${connector.name} answers, but without recent positions`);
         }
     };

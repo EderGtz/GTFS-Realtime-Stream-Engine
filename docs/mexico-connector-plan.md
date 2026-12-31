@@ -220,6 +220,12 @@ the last hour, in memory:
 morning: 97% of 510 platforms counted within 10% of the real number of
 departures, with a median error of zero.
 
+**History, since 2026-12-31:** when an hour ends, the average wait of each station,
+line and direction goes to PostgreSQL (`station_hourly_waits`, kept 120 days). It
+is our own figure: positions are still not stored. After 6 hours of the same kind
+(weekday or weekend) the map says what is usual, and when the wait is worse, with
+the rule of notebook 07. An hour with a pause or a stopped feed is not kept.
+
 **Limits:** about 1 in 8 buses moving on the lines does not report a route and
 cannot be counted, so real gaps can be shorter than shown. A restart begins the
 hour again.
@@ -238,7 +244,7 @@ and bunched pairs. The API serves it at `/v1/fleet/:agencyId` only while it is
 fresh, so `"enabled": false` in the connector takes the map down after 10
 minutes. One page
 (`fleet.html`) serves every such feed; its name, city, center and credit come
-from the connector. Nothing accumulates, and the plate numbers of the feed are dropped.
+from the connector. No position accumulates, and the plate numbers of the feed are dropped.
 
 ### Phase 5: API and map
 

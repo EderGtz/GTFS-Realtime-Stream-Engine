@@ -176,7 +176,7 @@ export function createHeadwayTracker(): HeadwayTracker {
         report(network, timezone, nowMs) {
             const { hour, minute } = localTime(timezone, nowMs);
             const directions = new Map<string, FleetDirection[]>();
-            for (const { id, stationId, line, toward, scheduled } of network.platforms.values()) {
+            for (const { id, stationId, line, toward, heading, scheduled } of network.platforms.values()) {
                 const expected = scheduledInLastHour(scheduled, hour, minute);
                 // The timetable is known by hour, so the last hour of service
                 // already counts as over.
@@ -186,6 +186,8 @@ export function createHeadwayTracker(): HeadwayTracker {
                 list.push({
                     line,
                     toward,
+                    heading,
+                    usual: null,
                     scheduled_seconds: expected >= 1 ? Math.round(3600 / expected) : null,
                     ...summarize(seen, nowMs, isServiceOver),
                     ...(isMostlyUnseen(seen.length, expected, nowMs - (since ?? nowMs)) ? NO_FIGURES : {}),
